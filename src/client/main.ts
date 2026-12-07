@@ -151,8 +151,10 @@ function tryPlace() {
 input.onMouseDown = (btn) => {
   audio.init();
   if (!inGame) return;
+  if (btn === 0 && ui.armyTarget) { const o = ui.armyTarget; ui.armyTarget = null; armyAt(o); return; }
   if (btn === 0 && ui.buildType) tryPlace();
   if (btn === 2) {
+    if (ui.armyTarget) { ui.armyTarget = null; return; }
     if (ui.buildType) { ui.buildType = null; return; }
     const mw = renderer.screenToWorld(input.mouseX, input.mouseY);
     const id = state.occ.get(state.tkey(Math.floor(mw.x / TILE), Math.floor(mw.y / TILE)));
@@ -179,7 +181,8 @@ input.on('Tab', () => inGame && ui.toggle('ranks'));
 input.on('m', () => inGame && ui.toggleBigMap());
 input.on('Enter', () => { if (inGame) ui.openChat(); });
 input.on('Escape', () => {
-  if (ui.buildType) ui.buildType = null;
+  if (ui.armyTarget) ui.armyTarget = null;
+  else if (ui.buildType) ui.buildType = null;
   else if (ui.bigMap) ui.toggleBigMap();
   else ui.close();
 });
@@ -195,17 +198,15 @@ input.on('u', () => {
 input.on('g', () => inGame && ui.toggle('forge'));
 input.on('k', () => inGame && ui.toggle('tech'));
 input.on('l', () => inGame && ui.toggle('diplo'));
-const armyCmd = (o: string, msg: string) => () => {
-  if (!inGame) return;
-  if (!state.me?.army?.units) { ui.toast('You have no soldiers — train some at a Barracks', 'info'); return; }
+const armyAt = (o: string) => {
   const mw = renderer.screenToWorld(input.mouseX, input.mouseY);
-  conn.send({ t: 'army', o, x: Math.round(mw.x), y: Math.round(mw.y) });
-  if (o === 'move') fx.spawn({ x: mw.x, y: mw.y, life: 0.8, max: 0.8, size: 10, grow: 30, kind: 2, color: 'rgba(255,220,120,0.6)' });
-  ui.toast(msg, 'info');
+  ui.armyCommand(o, mw.x, mw.y);
+  fx.spawn({ x: mw.x, y: mw.y, life: 0.8, max: 0.8, size: 10, grow: 30, kind: 2, color: 'rgba(255,220,120,0.6)' });
 };
-input.on('n', armyCmd('follow', '🚶 Army: follow me'));
-input.on('j', armyCmd('move', '⚔️ Army: march!'));
-input.on('p', armyCmd('guard', '🏰 Army: guard home'));
+input.on('n', () => inGame && ui.armyCommand('follow'));
+input.on('j', () => inGame && armyAt('move'));
+input.on('p', () => inGame && ui.armyCommand('guard'));
+input.on('o', () => inGame && ui.toggle('army'));
 for (let i = 1; i <= 9; i++) input.on(String(i), () => {
   const w = state.me?.weapons[i - 1];
   if (w) conn.send({ t: 'weapon', id: w });

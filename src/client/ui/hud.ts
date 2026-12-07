@@ -28,7 +28,7 @@ export function fmt(n: number): string {
 function fmtRate(n: number): string { const s = Math.abs(n) >= 10 ? n.toFixed(0) : n.toFixed(1); return (n >= 0 ? '+' : '') + s; }
 function mmss(s: number) { s = Math.max(0, Math.floor(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
 
-export type PanelKind = 'build' | 'shop' | 'clan' | 'help' | 'ranks' | 'building' | 'account' | 'forge' | 'tech' | 'diplo' | null;
+export type PanelKind = 'build' | 'shop' | 'clan' | 'help' | 'ranks' | 'building' | 'account' | 'forge' | 'tech' | 'diplo' | 'army' | null;
 
 export class UI {
   panel: PanelKind = null;
@@ -36,6 +36,10 @@ export class UI {
   buildCat = 'all';
   buildType: string | null = null;
   selected = 0;
+  /** Army selection: squad (-1 = every squad) and how many of each unit type ('' = all of them). */
+  armySq = -1;
+  armyN: Record<number, string> = {};
+  armyTarget: string | null = null;   // an order waiting for a click on the map
   chatOpen = false;
   chatCh: 'all' | 'clan' = 'all';
   minimapImg: HTMLCanvasElement | null = null;
@@ -53,6 +57,7 @@ export class UI {
     $('menu-ranks').onclick = () => this.toggle('ranks');
     $('menu-help').onclick = () => this.toggle('help');
     $('menu-account').onclick = () => this.toggle('account');
+    $('menu-army').onclick = () => this.toggle('army');
     $('menu-tech').onclick = () => this.toggle('tech');
     $('menu-diplo').onclick = () => this.toggle('diplo');
     $('menu-map').onclick = () => this.toggleBigMap();
@@ -245,6 +250,7 @@ export class UI {
     if (!me.keep && !me.dead) lines.push(`<span class="hint">👉 Walk out of the Royal Town and press <b>B</b> to found your <b>Keep</b>. Pick land near forests 🌲, hills ⛰️, water and gold veins ✨.</span>`);
     else if (me.keep && me.nb < 5) lines.push(`<span class="hint">👉 Press <b>B</b>: build a Farm, Lumber Mill, Windmill (power ⚡) and a Quarry inside your territory.</span>`);
     else if (me.keep && me.eff < 0.99 && !me.blackout) lines.push(`<span class="warn">⚡ Low power (${Math.round(me.eff * 100)}%)! Build Windmills or Watermills — buildings and towers slow down.</span>`);
+    if (this.armyTarget) lines.unshift(`<span class="info">🎯 Click the map to choose where (${esc(ORDER_NAMES[this.armyTarget] || this.armyTarget)}). Right-click or Esc cancels.</span>`);
     if (me.pop && me.pop[3] < 0.9 && me.keep) lines.push(`<span class="warn">👥 Only ${Math.round(me.pop[3] * 100)}% of jobs are staffed — build <b>Houses</b>.</span>`);
     if (me.diplo?.offers.length) lines.push(`<span class="info">🤝 ${esc(me.diplo.offers.map(o => o.name).join(', '))} offer${me.diplo.offers.length > 1 ? '' : 's'} you a peace pact — press <b>L</b>.</span>`);
     if (myP && !inTown && !me.dead) {
@@ -372,6 +378,7 @@ export class UI {
       case 'help': title.textContent = '📜 How to Play'; body.innerHTML = helpHtml(); break;
       case 'account': title.textContent = '👤 Account'; body.innerHTML = this.accountHtml(); this.bindAccount(body); break;
       case 'forge': title.textContent = '⚒️ Forge'; body.innerHTML = this.forgeHtml(); this.bindForge(body); break;
+      case 'army': title.textContent = '🪖 Army'; body.innerHTML = this.armyHtml(); this.bindArmy(body); break;
       case 'tech': title.textContent = '📖 Doctrines'; body.innerHTML = this.techHtml(); this.bindTech(body); break;
       case 'diplo': title.textContent = '🤝 Diplomacy'; body.innerHTML = this.diploHtml(); this.bindDiplo(body); break;
       case 'ranks': title.textContent = '🏆 Rankings'; body.innerHTML = this.ranksHtml(); break;
@@ -674,6 +681,90 @@ export class UI {
     return h;
   }
 
+  // ------------------------------------------------------------------ army
+  armySel(): { sq?: number; n?: Record<number, number> } {
+    const sel: { sq?: number; n?: Record<number, number> } = {};
+    if (this.armySq >= 0) sel.sq = this.armySq;
+    const n: Record<number, number> = {};
+    let any = false;
+    for (const [k, v] of Object.entries(this.armyN)) if (v !== '' && v != null && Number.isFinite(+v)) { n[+k] = Math.max(0, Math.floor(+v)); any = true; }
+    if (any) sel.n = n;
+    return sel;
+  }
+  /** Give an order to the selected soldiers. Orders that need a place wait for a click on the map. */
+  armyCommand(o: string, x?: number, y?: number) {
+    const me = this.st.me;
+    if (!me?.army?.units) { this.toast('You have no soldiers — train some at a Barracks', 'info'); return; }
+    if (x === undefined && (o === 'move' || o === 'hold' || o === 'wander' || o === 'spread')) {
+      this.armyTarget = o;
+      this.close();
+      return;
+    }
+    const msg: Record<string, unknown> = { t: 'army', o, sel: this.armySel() };
+    if (x !== undefined) { msg.x = Math.round(x); msg.y = Math.round(y!); }
+    conn.send(msg);
+    audio.play('click');
+  }
+  selectionCount(): number {
+    const g = this.st.me?.army?.groups || [];
+    const n = this.armySel().n;
+    let total = 0;
+    for (let t = 0; t < 4; t++) {
+      let have = 0;
+      for (const row of g) if (this.armySq < 0 || row[0] === this.armySq) have += row[1 + t] as number;
+      total += n && n[t] !== undefined ? Math.min(n[t], have) : have;
+    }
+    return total;
+  }
+  armyHtml(): string {
+    const me = this.st.me!;
+    const a = me.army;
+    if (!a || (!a.units && !a.queued)) return '<div class="note">You have no soldiers yet. Build a <b>Barracks</b> (Keep level 2), right-click it and train Spearmen, Archers, Knights or Rams.</div>';
+    const groups = a.groups || [];
+    const icons = UNITS.slice(0, 4).map(u => u.icon);
+    let h = `<div class="note small">${a.units}/${a.cap} soldiers${a.queued ? ` · ${a.queued} in training` : ''}. Choose who gets orders: a squad, and optionally how many of each type (blank = all). The closest soldiers to the target are picked.</div>`;
+    h += '<h3>Squads</h3><div class="list">';
+    const row = (sq: number, label: string, counts: number[], order: string, stance: string) =>
+      `<div class="row sqrow ${this.armySq === sq ? 'owned' : ''}" data-sq="${sq}"><div class="info"><b>${label}</b> <span class="sub">${counts.map((c, i) => c ? `${icons[i]}${c}` : '').filter(Boolean).join(' ') || '—'}</span>
+        ${order ? `<div class="ds">${ORDER_NAMES[order] || order} · ${STANCE_NAMES[stance] || stance}</div>` : ''}</div><div class="act">${this.armySq === sq ? '<span class="eq">Selected</span>' : ''}</div></div>`;
+    const tot = [0, 0, 0, 0];
+    for (const g of groups) for (let i = 0; i < 4; i++) tot[i] += g[1 + i] as number;
+    h += row(-1, '⭐ Whole army', tot, '', '');
+    for (const g of groups) h += row(g[0] as number, g[0] ? `Squad ${g[0]}` : 'Reserve', (g.slice(1, 5) as number[]), g[5] as string, g[6] as string);
+    h += '</div><h3>How many</h3><div class="armyn">';
+    UNITS.slice(0, 4).forEach((u, i) => {
+      let have = 0;
+      for (const g of groups) if (this.armySq < 0 || g[0] === this.armySq) have += g[1 + i] as number;
+      h += `<label title="${u.name}">${u.icon}<input id="an-${i}" type="number" min="0" max="${have}" placeholder="all ${have}" value="${esc(this.armyN[i] ?? '')}"></label>`;
+    });
+    h += `<button id="anall" class="small">All</button></div><div class="note small">Selected: <b id="ansel">${this.selectionCount()}</b> soldiers</div>`;
+    h += '<h3>Orders</h3><div class="ordgrid">';
+    for (const [o, label, tip] of ORDERS) h += `<button data-ao="${o}" title="${tip}">${label}</button>`;
+    h += '</div><h3>Stance</h3><div class="ordgrid">';
+    for (const [s2, label, tip] of STANCES) h += `<button data-as="${s2}" title="${tip}">${label}</button>`;
+    h += '</div><h3>Form squad</h3><div class="note small">Move the selected soldiers into a squad, so you can command them separately.</div><div class="ordgrid">';
+    for (let q = 0; q <= 5; q++) h += `<button data-af="${q}">${q ? `Squad ${q}` : 'Reserve'}</button>`;
+    h += '</div><div class="note small">Hotkeys use this selection: <b>N</b> follow · <b>J</b> attack-move to cursor · <b>P</b> guard home · <b>O</b> this panel.</div>';
+    return h;
+  }
+  bindArmy(body: HTMLElement) {
+    body.querySelectorAll<HTMLElement>('[data-sq]').forEach(e => e.onclick = () => { this.armySq = +e.dataset.sq!; this.armyN = {}; this.dirty(); this.renderPanel(); });
+    for (let i = 0; i < 4; i++) {
+      const inp = body.querySelector<HTMLInputElement>('#an-' + i);
+      if (inp) inp.oninput = () => { this.armyN[i] = inp.value; const sp = body.querySelector('#ansel'); if (sp) sp.textContent = String(this.selectionCount()); };
+    }
+    const all = body.querySelector<HTMLElement>('#anall');
+    if (all) all.onclick = () => { this.armyN = {}; body.querySelectorAll<HTMLInputElement>('.armyn input').forEach(i => (i.value = '')); this.renderPanel(); };
+    body.querySelectorAll<HTMLElement>('[data-ao]').forEach(e => e.onclick = () => this.armyCommand(e.dataset.ao!));
+    body.querySelectorAll<HTMLElement>('[data-as]').forEach(e => e.onclick = () => { conn.send({ t: 'army', s: e.dataset.as, sel: this.armySel() }); audio.play('click'); });
+    body.querySelectorAll<HTMLElement>('[data-af]').forEach(e => e.onclick = () => {
+      const to = +e.dataset.af!;
+      conn.send({ t: 'army', squad: to, sel: this.armySel() });
+      this.armySq = to; this.armyN = {};
+      audio.play('click');
+    });
+  }
+
   // ------------------------------------------------------------------ doctrines
   techHtml(): string {
     const me = this.st.me!;
@@ -872,6 +963,27 @@ export class UI {
   }
 }
 
+const ORDER_NAMES: Record<string, string> = {
+  guard: '🏰 Guarding home', follow: '🚶 Following you', move: '⚔️ Attack-move', hold: '📍 Holding position', escort: '🛒 Escorting caravans',
+  scout: '🔭 Scouting', wander: '🎲 Wandering', spread: '✳️ Spread out', mixed: '🔀 mixed orders',
+};
+const STANCE_NAMES: Record<string, string> = { aggressive: '⚔️ aggressive', defensive: '🛡️ defensive', passive: '🕊️ passive', mixed: 'mixed stances' };
+const ORDERS: [string, string, string][] = [
+  ['follow', '🚶 Follow me', 'Stay with your lord and fight beside you'],
+  ['guard', '🏰 Guard home', 'Return to their barracks and defend it'],
+  ['move', '⚔️ Attack-move', 'Click the map: march there, fighting everything hostile on the way, and assault enemy buildings'],
+  ['hold', '📍 Hold here', 'Click the map: stand at that spot and attack whoever comes close, without chasing far'],
+  ['escort', '🛒 Escort caravans', 'Split up and ride with your caravans, protecting their cargo from raiders'],
+  ['scout', '🔭 Scout', 'Range far around where you stand, revealing the map. Scouts never fight and report enemy Keeps'],
+  ['wander', '🎲 Wander', 'Click the map: roam around that area, fighting what they meet'],
+  ['spread', '✳️ Spread out', 'Click the map: fan out over an area as a picket line, each holding a spot'],
+];
+const STANCES: [string, string, string][] = [
+  ['aggressive', '⚔️ Aggressive', 'Attack any enemy or monster that comes close'],
+  ['defensive', '🛡️ Defensive', 'Only fight lords who attacked you or your things in the last 30s, and beasts that come for them'],
+  ['passive', '🕊️ Passive', 'Never start a fight — good for sneaking and scouting'],
+];
+
 function matsStr(m: Record<string, number>): string {
   return Object.entries(m).map(([k, n]) => `${n}${MATERIALS[k]?.icon || k}`).join(' ');
 }
@@ -893,7 +1005,8 @@ function helpHtml(): string {
   <tr><td><b>Right click</b></td><td>Manage a building (upgrade, repair, demolish)</td></tr>
   <tr><td><b>U</b></td><td>Upgrade the building under your cursor</td></tr>
   <tr><td><b>G</b></td><td>Forge: craft &amp; temper weapons (needs a Blacksmith)</td></tr>
-  <tr><td><b>N / J / P</b></td><td>Army: follow me / march to cursor / guard home</td></tr>
+  <tr><td><b>O</b></td><td>Army: squads, how many of each type, orders &amp; stances</td></tr>
+  <tr><td><b>N / J / P</b></td><td>Selected soldiers: follow me / attack-move to cursor / guard home</td></tr>
   <tr><td><b>K</b></td><td>Doctrines (one choice per tier)</td></tr>
   <tr><td><b>L</b></td><td>Diplomacy &amp; peace pacts</td></tr>
   <tr><td><b>T</b> (hold)</td><td>Show territory borders</td></tr>
@@ -915,7 +1028,7 @@ function helpHtml(): string {
   <p>Every building needs <b>👷 workers</b> and every soldier a bed: build <b>Houses</b> or production falls. The map is split into <b>regions</b> — Fertile Vales, Old Forests, Stonelands, Iron Hills, Golden Reaches and the rare <b>Crystal Wastes</b>, the only place crystal exists. Your current region shows under the minimap.</p>
   <p>Buildings more than ${DEPOT_RANGE} tiles from your Keep or a <b>Warehouse</b> can't deliver directly: their goods pile up 📦 and leave by <b>🛒 caravan</b>. Caravans can be ambushed — whoever destroys one steals its cargo. Build Warehouses near remote fields, and guard your roads.</p>
   <h3>Armies, Doctrines &amp; Diplomacy</h3>
-  <p>Train Spearmen, Archers, Knights and Rams at the Barracks (right-click it). <b>N</b> makes them follow you, <b>J</b> sends them marching to your cursor where they attack anything hostile, <b>P</b> sends them home. Each Keep level unlocks a tier of <b>doctrines (K)</b>: Trade, War or Arcane — you can only pick one. <b>Peace pacts (L)</b> make allies of rival lords, but either side may break them with 2 minutes' warning.</p>
+  <p>Train Spearmen, Archers, Knights and Rams at the Barracks (right-click it). <b>N</b> makes them follow you, <b>J</b> sends them marching to your cursor where they attack anything hostile, <b>P</b> sends them home. Press <b>O</b> for the Army panel: pick a squad and how many of each type, then order them to <b>hold</b> a spot, <b>escort caravans</b>, <b>scout</b> (they never fight and report enemy Keeps), <b>wander</b> an area or <b>spread out</b> as a picket line. Stances: <b>aggressive</b> (attack anyone close), <b>defensive</b> (only those who attacked you) or <b>passive</b>. Each Keep level unlocks a tier of <b>doctrines (K)</b>: Trade, War or Arcane — you can only pick one. <b>Peace pacts (L)</b> make allies of rival lords, but either side may break them with 2 minutes' warning.</p>
   <p>You only see what your lord, soldiers, buildings and allies can see — the rest is <b>fog of war</b>.</p>
   <h3>Death &amp; Plunder</h3>
   <p>When you die you <b>keep your empire</b> but drop <b>75%</b> of the goods you hold; your killer takes 20%. Destroying a Keep still collapses its entire empire. New and respawned players get a 5-minute shield that breaks if they attack.</p>

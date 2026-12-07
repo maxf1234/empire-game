@@ -16,7 +16,7 @@ export function newRuntime(): AccountRuntime {
   return {
     bids: new Set(), keep: null, nw: 0, bldValue: 0, powerProd: 0, powerCons: 0, eff: 1, income: emptyRes(), upkeep: 0,
     caps: emptyRes(), blackoutUntil: 0, infoVer: 1, rank: 0, smith: 0, footmen: 0, royalBounty: 0, lastAlert: 0,
-    invites: new Set(), chatReady: 0, pop: 0, popUnits: 0, popWork: 0, staff: 1, pactOffers: new Set(), vis: [],
+    invites: new Set(), chatReady: 0, pop: 0, popUnits: 0, popWork: 0, staff: 1, pactOffers: new Set(), vis: [], foes: new Map(), spotted: new Set(),
   };
 }
 
@@ -378,7 +378,7 @@ export class World {
     const A = this.accounts.get(accId);
     if (A?.clan) for (const id of this.clans.get(A.clan)?.members || []) if (id !== accId) add(id);
     for (const p of this.pacts.values()) if (p.a === accId || p.b === accId) add(p.a === accId ? p.b : p.a);
-    for (const f of this.footmen.values()) if (this.friendly(f.owner, accId)) src.push([f.x, f.y, f.utype === 4 ? 200 : 340]);
+    for (const f of this.footmen.values()) if (this.friendly(f.owner, accId)) src.push([f.x, f.y, f.utype === 4 ? 200 : f.order === 'scout' ? 620 : 340]);
     this.visCache.set(accId, { tick: this.tick, src });
     return src;
   }

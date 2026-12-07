@@ -22,6 +22,8 @@ export interface AccountRuntime {
   staff: number;        // 0..1 share of jobs filled
   pactOffers: Set<number>; // lords who offered us peace
   vis: number[][];      // static vision sources from buildings
+  foes: Map<number, number>; // account id -> last time they attacked us (defensive stance)
+  spotted: Set<number>;      // enemy keeps our scouts have reported
   footmen: number;
   royalBounty: number;
   lastAlert: number;
@@ -146,7 +148,10 @@ export interface Monster {
   swingT: number;
 }
 
-export type UnitOrder = 'guard' | 'follow' | 'move';
+export type UnitOrder = 'guard' | 'follow' | 'move' | 'hold' | 'escort' | 'scout' | 'wander' | 'spread';
+export type UnitStance = 'aggressive' | 'defensive' | 'passive';
+export const UNIT_ORDERS: UnitOrder[] = ['guard', 'follow', 'move', 'hold', 'escort', 'scout', 'wander', 'spread'];
+export const UNIT_STANCES: UnitStance[] = ['aggressive', 'defensive', 'passive'];
 export interface Footman {
   id: number;
   owner: number;
@@ -154,7 +159,10 @@ export interface Footman {
   utype: number;         // index into UNITS
   lvl: number;           // strength level (barracks level when trained)
   order: UnitOrder;
-  ox: number; oy: number; // march target for 'move'
+  ox: number; oy: number; // order point (march target, hold/spread spot, wander/scout centre)
+  squad: number;         // 0 = reserve, 1..5 = squads the player formed
+  stance: UnitStance;
+  wx?: number; wy?: number; wt?: number;  // current wander/scout waypoint and when to pick a new one
   goods?: Res;           // carts only
   dest?: number;         // carts only: depot building id
   speed: number;

@@ -7,7 +7,8 @@ import {
 import { moveCircle } from '../shared/physics';
 import { E } from '../shared/protocol';
 import type { World } from './world';
-import type { Account, Building, Footman, Player, Monster, Source, UnitOrder } from './types';
+import { UNIT_ORDERS, UNIT_STANCES } from './types';
+import type { Account, Building, Footman, Player, Monster, Source, UnitOrder, UnitStance } from './types';
 import { hurtPlayer, hurtFootman, hurtMonster, hurtBuilding, spawnProjectile } from './combat';
 
 // ------------------------------------------------------------------ doctrines
@@ -107,13 +108,13 @@ export function spawnUnit(w: World, acc: Account, b: Building, utype: number): F
   const [cx, cy] = w.bcenter(b);
   const hp = u.hp * levelMult(b.level) * m.unitHp;
   const f: Footman = {
-    id: w.id(), owner: acc.id, barracks: b.id, utype, lvl: b.level, order: 'guard', ox: cx, oy: cy,
+    id: w.id(), owner: acc.id, barracks: b.id, utype, lvl: b.level, order: 'guard', ox: cx, oy: cy, squad: 0, stance: 'aggressive',
     x: cx + (Math.random() - 0.5) * 20, y: cy + b.def.h * TILE / 2 + 16, angle: Math.PI / 2, speed: u.speed * m.unitSpeed,
     hp, maxHp: hp, targetKind: '', target: 0, attackReady: 0, nextThink: 0, slowUntil: 0, swingT: -10,
   };
-  // inherit the current army order
-  const other = soldiersOf(w, acc.id)[0];
-  if (other) { f.order = other.order; f.ox = other.ox; f.oy = other.oy; }
+  // recruits join the reserve and take up its current orders
+  const other = soldiersOf(w, acc.id).find(o => o.squad === 0);
+  if (other) { f.order = other.order === 'spread' ? 'hold' : other.order; f.ox = other.ox; f.oy = other.oy; f.stance = other.stance; }
   w.footmen.set(f.id, f);
   return f;
 }
@@ -132,21 +133,107 @@ export function tickBarracks(w: World, b: Building, acc: Account) {
   if (b.queue.length) b.trainEnd = w.time + UNIT_BY_ID[b.queue[0]].train * mods(acc).trainTime;
 }
 
-export function armyOrder(w: World, acc: Account, order: UnitOrder, x: number, y: number): string | null {
-  const units = soldiersOf(w, acc.id);
-  if (!units.length) return 'You have no army. Train soldiers at a Barracks.';
-  if (order === 'move') {
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return 'Bad target';
-    if (w.isSafe(x, y)) return 'Armies may not march into the Royal Town';
+/** Which soldiers an order applies to: one squad (or all), and optionally how many of each unit type. */
+export interface ArmySel { sq?: number; n?: Record<string, number> }
+
+export function parseSel(m: unknown): ArmySel {
+  const o = (m && typeof m === 'object' ? m : {}) as Record<string, unknown>;
+  const sel: ArmySel = {};
+  const sq = Number(o.sq);
+  if (Number.isInteger(sq) && sq >= 0 && sq <= 5) sel.sq = sq;
+  if (o.n && typeof o.n === 'object') {
+    sel.n = {};
+    for (const [k, v] of Object.entries(o.n as Record<string, unknown>)) {
+      const t = Number(k), c = Math.floor(Number(v));
+      if (Number.isInteger(t) && t >= 0 && t < UNIT_CART && c >= 0) sel.n[t] = Math.min(c, 999);
+    }
   }
-  for (const f of units) {
+  return sel;
+}
+
+/** Pick soldiers for an order: from the chosen squad, N of each type (the ones closest to the target), or all. */
+export function selectUnits(w: World, acc: Account, sel: ArmySel, x: number, y: number): Footman[] {
+  let pool = soldiersOf(w, acc.id);
+  if (sel.sq !== undefined) pool = pool.filter(f => f.squad === sel.sq);
+  if (!sel.n) return pool;
+  const p = w.players.get(acc.id);
+  const rx = Number.isFinite(x) ? x : p?.x ?? 0, ry = Number.isFinite(y) ? y : p?.y ?? 0;
+  const out: Footman[] = [];
+  for (let t = 0; t < UNIT_CART; t++) {
+    const of = pool.filter(f => f.utype === t);
+    const want = sel.n[t];
+    if (want === undefined) { out.push(...of); continue; }
+    of.sort((a, b) => Math.hypot(a.x - rx, a.y - ry) - Math.hypot(b.x - rx, b.y - ry));
+    out.push(...of.slice(0, want));
+  }
+  return out;
+}
+
+const ORDER_MSG: Record<UnitOrder, string> = {
+  guard: '🏰 return to guard your home', follow: '🚩 follow you', move: '⚔️ march to attack', hold: '📍 hold their ground',
+  escort: '🛒 escort your caravans', scout: '🔭 ride out to scout', wander: '🎲 roam the area', spread: '✳️ spread out',
+};
+
+export function armyOrder(w: World, acc: Account, order: UnitOrder, x: number, y: number, sel: ArmySel = {}, quiet = false): string | null {
+  if (!UNIT_ORDERS.includes(order)) return 'Unknown order';
+  if (!soldiersOf(w, acc.id).length) return 'You have no army. Train soldiers at a Barracks.';
+  const pointed = order === 'move' || order === 'hold' || order === 'wander' || order === 'spread';
+  if (pointed) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return 'Bad target';
+    if (w.isSafe(x, y)) return 'Armies may not enter the Royal Town';
+  }
+  if (order === 'scout' && !(Number.isFinite(x) && Number.isFinite(y))) {
+    const p = w.players.get(acc.id);
+    x = p?.x ?? 0; y = p?.y ?? 0;
+  }
+  const units = selectUnits(w, acc, sel, x, y);
+  if (!units.length) return 'No soldiers match that selection';
+  units.sort((a, b) => a.id - b.id);
+  units.forEach((f, i) => {
     f.order = order;
     f.ox = x; f.oy = y;
-    f.targetKind = ''; f.target = 0; f.nextThink = 0;
-  }
-  const msg = order === 'follow' ? '🚩 Your army follows you.' : order === 'move' ? '⚔️ Your army marches!' : '🛡️ Your army returns to guard duty.';
-  w.toast(acc.id, msg, 'info');
+    if (order === 'spread') {
+      // sunflower pattern: even coverage of a disc that grows with the number of soldiers
+      const r = 85 * Math.sqrt(i + 0.5), a = i * 2.39996;
+      f.ox = x + Math.cos(a) * r; f.oy = y + Math.sin(a) * r;
+    }
+    f.targetKind = ''; f.target = 0; f.nextThink = 0; f.wt = 0;
+  });
+  if (!quiet) w.toast(acc.id, `${units.length} soldier${units.length > 1 ? 's' : ''} ${ORDER_MSG[order]}.`, 'info');
   return null;
+}
+
+export function armyStance(w: World, acc: Account, stance: UnitStance, sel: ArmySel = {}): string | null {
+  if (!UNIT_STANCES.includes(stance)) return 'Unknown stance';
+  const units = selectUnits(w, acc, sel, NaN, NaN);
+  if (!units.length) return 'No soldiers match that selection';
+  for (const f of units) { f.stance = stance; if (stance === 'passive') { f.targetKind = ''; f.target = 0; } }
+  const txt = stance === 'aggressive' ? '⚔️ attack anyone who comes close' : stance === 'defensive' ? '🛡️ only fight those who attacked you' : '🕊️ hold their fire';
+  w.toast(acc.id, `${units.length} soldier${units.length > 1 ? 's' : ''} will ${txt}.`, 'info');
+  return null;
+}
+
+/** Move the selected soldiers into squad `to` (0 = reserve). */
+export function formSquad(w: World, acc: Account, to: number, sel: ArmySel = {}): string | null {
+  if (!(Number.isInteger(to) && to >= 0 && to <= 5)) return 'Bad squad';
+  const units = selectUnits(w, acc, sel, NaN, NaN).filter(f => f.squad !== to);
+  if (!units.length) return 'No soldiers match that selection';
+  for (const f of units) f.squad = to;
+  w.toast(acc.id, `${units.length} soldier${units.length > 1 ? 's' : ''} joined ${to ? `Squad ${to}` : 'the reserve'}.`, 'info');
+  return null;
+}
+
+/** Summary per squad for the HUD: [squad, count per unit type..., order, stance]. */
+export function armyGroups(w: World, acc: Account): (number | string)[][] {
+  const g = new Map<number, (number | string)[]>();
+  for (const f of soldiersOf(w, acc.id)) {
+    let row = g.get(f.squad);
+    if (!row) { row = [f.squad, ...new Array(UNIT_CART).fill(0), f.order, f.stance]; g.set(f.squad, row); }
+    (row[1 + f.utype] as number)++;
+    if (row[UNIT_CART + 1] !== f.order) row[UNIT_CART + 1] = 'mixed';
+    if (row[UNIT_CART + 2] !== f.stance) row[UNIT_CART + 2] = 'mixed';
+  }
+  return [...g.values()].sort((a, b) => (a[0] as number) - (b[0] as number));
 }
 
 // ------------------------------------------------------------------ caravans
@@ -185,7 +272,7 @@ export function stockGoods(w: World, acc: Account, b: Building, goods: Res, depo
     const m = mods(acc);
     const u = UNITS[UNIT_CART];
     const f: Footman = {
-      id: w.id(), owner: acc.id, barracks: b.id, utype: UNIT_CART, lvl: 1, order: 'move', ox: 0, oy: 0, goods: b.stock, dest: dep.id,
+      id: w.id(), owner: acc.id, barracks: b.id, utype: UNIT_CART, lvl: 1, order: 'move', ox: 0, oy: 0, squad: 0, stance: 'passive', goods: b.stock, dest: dep.id,
       x: cx, y: cy + b.def.h * TILE / 2 + 8, angle: 0, speed: u.speed * m.cartSpeed, hp: u.hp * m.cartHp, maxHp: u.hp * m.cartHp,
       targetKind: '', target: 0, attackReady: 0, nextThink: 0, slowUntil: 0, swingT: -10,
     };
@@ -240,6 +327,12 @@ function validPlayerTarget(w: World, p: Player | undefined): p is Player {
 
 export function updateUnits(w: World) {
   const t = w.time;
+  // escorts are shared out among their lord's caravans
+  const carts = new Map<number, Footman[]>(), escortIdx = new Map<number, number>(), escortN = new Map<number, number>();
+  for (const f of w.footmen.values()) {
+    if (f.utype === UNIT_CART) { let l = carts.get(f.owner); if (!l) carts.set(f.owner, l = []); l.push(f); }
+    else if (f.order === 'escort') { const n = escortN.get(f.owner) || 0; escortIdx.set(f.id, n); escortN.set(f.owner, n + 1); }
+  }
   for (const f of w.footmen.values()) {
     if (f.utype === UNIT_CART) { updateCart(w, f); continue; }
     const def = UNITS[f.utype] || UNITS[0];
@@ -248,29 +341,63 @@ export function updateUnits(w: World) {
     // anchor: where the unit is supposed to be
     let ax: number, ay: number, aggro = 360, leash = 520;
     const owner = w.players.get(f.owner);
-    if (f.order === 'follow' && owner && owner.alive) {
-      const k = (f.id * 2.399) % (Math.PI * 2), r = 44 + (f.id % 4) * 16;
-      ax = owner.x + Math.cos(k) * r; ay = owner.y + Math.sin(k) * r; aggro = 300; leash = 420;
-    } else if (f.order === 'move') {
-      const k = (f.id * 2.399) % (Math.PI * 2), r = 20 + (f.id % 5) * 14;
+    const k = (f.id * 2.399) % (Math.PI * 2);
+    let order = f.order;
+    let cart: Footman | undefined;
+    if (order === 'escort') {
+      const cs = carts.get(f.owner);
+      if (cs && cs.length) cart = cs[(escortIdx.get(f.id) || 0) % cs.length];
+      else order = 'guard';   // no caravans on the road: wait at home
+    }
+    if (order === 'follow' && !(owner && owner.alive)) order = 'guard';
+    if (order === 'follow') {
+      const r = 44 + (f.id % 4) * 16;
+      ax = owner!.x + Math.cos(k) * r; ay = owner!.y + Math.sin(k) * r; aggro = 300; leash = 420;
+    } else if (order === 'move') {
+      const r = 20 + (f.id % 5) * 14;
       ax = f.ox + Math.cos(k) * r; ay = f.oy + Math.sin(k) * r;
       const marching = Math.hypot(ax - f.x, ay - f.y) > 120;
       aggro = marching ? 240 : 380; leash = marching ? 300 : 520;
-      if (marching) { ax = f.x + (ax - f.x); ay = f.y + (ay - f.y); }
+    } else if (order === 'hold' || order === 'spread') {
+      const r = order === 'hold' ? 12 + (f.id % 4) * 12 : 0;
+      ax = f.ox + Math.cos(k) * r; ay = f.oy + Math.sin(k) * r; aggro = 330; leash = 360;
+    } else if (order === 'escort' && cart) {
+      const r = 34 + (f.id % 3) * 14;
+      ax = cart.x + Math.cos(k) * r; ay = cart.y + Math.sin(k) * r; aggro = 300; leash = 340;
+    } else if (order === 'wander' || order === 'scout') {
+      const range = order === 'scout' ? 1800 : 450;
+      const near = f.wx !== undefined && Math.hypot(f.wx - f.x, f.wy! - f.y) < 30;
+      if (near && (f.wt || 0) - t > 4) f.wt = t + 1 + Math.random() * (order === 'scout' ? 1 : 4);   // linger a moment, then move on
+      if (f.wx === undefined || !f.wt || t >= f.wt) {
+        for (let tries = 0; tries < 6; tries++) {
+          const a = Math.random() * Math.PI * 2, r = range * Math.sqrt(Math.random());
+          f.wx = f.ox + Math.cos(a) * r; f.wy = f.oy + Math.sin(a) * r;
+          if (!w.isSafe(f.wx, f.wy) && w.terrain.walkable(Math.floor(f.wx / TILE), Math.floor(f.wy / TILE))) break;
+        }
+        f.wt = t + (order === 'scout' ? 30 : 12);
+      }
+      ax = f.wx!; ay = f.wy!; aggro = 320; leash = 400;
     } else {
       const bk = w.buildings.get(f.barracks) || acc.rt.keep;
       if (bk) {
         const [bx, by] = w.bcenter(bk);
-        const k = (f.id * 2.399) % (Math.PI * 2), r = (bk.def.w * TILE) / 2 + 28 + (f.id % 3) * 14;
+        const r = (bk.def.w * TILE) / 2 + 28 + (f.id % 3) * 14;
         ax = bx + Math.cos(k) * r; ay = by + Math.sin(k) * r;
       } else { ax = f.x; ay = f.y; }
     }
-    const hx = f.order === 'move' && Math.hypot(f.ox - f.x, f.oy - f.y) > 120 ? f.x : ax;  // centre of attention
-    const hy = f.order === 'move' && Math.hypot(f.ox - f.x, f.oy - f.y) > 120 ? f.y : ay;
+    const roaming = order === 'wander' || order === 'scout';
+    const travelling = roaming || (order === 'move' && Math.hypot(f.ox - f.x, f.oy - f.y) > 120);
+    const hx = travelling ? f.x : ax;  // centre of attention
+    const hy = travelling ? f.y : ay;
+    const stance: UnitStance = order === 'scout' ? 'passive' : f.stance || 'aggressive';
+    const foes = acc.rt.foes;
+    const hostile = (id: number) => stance === 'aggressive' || (foes.get(id) || -99) > t - 30;
 
     if (t >= f.nextThink) {
       f.nextThink = t + 0.4 + Math.random() * 0.2;
+      if (order === 'scout') scoutReport(w, acc, f);
       let valid = false;
+      if (stance === 'passive') { f.targetKind = ''; f.target = 0; }
       if (f.targetKind === 'p') { const p = w.players.get(f.target); valid = !def.siege && validPlayerTarget(w, p) && !w.friendly(f.owner, p!.id) && Math.hypot(p!.x - hx, p!.y - hy) < leash; }
       else if (f.targetKind === 'm') { const m = w.monsters.get(f.target); valid = !def.siege && !!m && Math.hypot(m.x - hx, m.y - hy) < leash; }
       else if (f.targetKind === 'f') { const o = w.footmen.get(f.target); valid = !def.siege && !!o && !w.friendly(f.owner, o.owner) && Math.hypot(o.x - hx, o.y - hy) < leash; }
@@ -278,27 +405,29 @@ export function updateUnits(w: World) {
       if (!valid) {
         f.targetKind = ''; f.target = 0;
         let bestD = aggro;
-        if (!def.siege) {
+        if (!def.siege && stance !== 'passive') {
           for (const p of w.pHash.query(hx, hy, aggro)) {
-            if (!validPlayerTarget(w, p) || w.friendly(f.owner, p.id)) continue;
+            if (!validPlayerTarget(w, p) || w.friendly(f.owner, p.id) || !hostile(p.id)) continue;
             const d = Math.hypot(p.x - f.x, p.y - f.y);
             if (d < bestD) { bestD = d; f.targetKind = 'p'; f.target = p.id; }
           }
           for (const o of w.fHash.query(hx, hy, aggro)) {
-            if (w.friendly(f.owner, o.owner)) continue;
+            if (w.friendly(f.owner, o.owner) || !hostile(o.owner)) continue;
             const d = Math.hypot(o.x - f.x, o.y - f.y);
             if (d < bestD) { bestD = d; f.targetKind = 'f'; f.target = o.id; }
           }
-          if (f.order !== 'move') for (const m of w.mHash.query(hx, hy, aggro)) {
+          if (!travelling) for (const m of w.mHash.query(hx, hy, aggro)) {
             const d = Math.hypot(m.x - f.x, m.y - f.y);
+            // defensive soldiers only fight beasts that come for them, their lord or their caravans
+            if (stance === 'defensive' && d > aggro * 0.4 && !(m.targetKind === 'p' ? m.target === f.owner : m.targetKind === 'f' && w.footmen.get(m.target)?.owner === f.owner)) continue;
             if (d < bestD) { bestD = d; f.targetKind = 'm'; f.target = m.id; }
           }
         }
         // marching armies (and rams) assault enemy buildings
-        if (!f.targetKind && (f.order === 'move' || def.siege)) {
+        if (!f.targetKind && stance !== 'passive' && (order === 'move' || def.siege) && order !== 'escort') {
           let bd = def.siege ? 420 : 300;
           for (const b of w.buildingsInRect(hx - bd, hy - bd, hx + bd, hy + bd)) {
-            if (b.collapseAt || w.friendly(f.owner, b.owner) || b.owner === 0) continue;
+            if (b.collapseAt || w.friendly(f.owner, b.owner) || b.owner === 0 || !hostile(b.owner)) continue;
             const [cx, cy] = w.bcenter(b);
             const d = Math.hypot(cx - f.x, cy - f.y);
             if (d < bd) { bd = d; f.targetKind = 'b'; f.target = b.id; }
@@ -338,5 +467,18 @@ export function updateUnits(w: World) {
         else if (tb) hurtBuilding(w, tb, dmg * def.bld, src);
       }
     }
+  }
+}
+
+/** Scouts report enemy strongholds they discover. */
+function scoutReport(w: World, acc: Account, f: Footman) {
+  for (const c of w.claims) {
+    if (c.type !== 'keep' || c.owner === acc.id || acc.rt.spotted.has(c.id) || w.friendly(acc.id, c.owner)) continue;
+    const [cx, cy] = w.bcenter(c);
+    if (Math.hypot(cx - f.x, cy - f.y) > 600) continue;
+    acc.rt.spotted.add(c.id);
+    const o = w.accounts.get(c.owner);
+    w.toast(acc.id, `🔭 Your scout found ${o ? o.name + "'s" : 'a'} Keep (level ${c.level})!`, 'info');
+    w.sendTo(acc.id, { t: 'alert', x: Math.round(cx), y: Math.round(cy) });
   }
 }

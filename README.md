@@ -83,7 +83,21 @@ The button then appears on the sign-in and sign-up screens. The server verifies 
   * Monsters get stronger toward the world's edge.
   * Towers defend territory automatically.
 * **Armies:** Barracks train Spearmen, Archers, Knights and Battering Rams. Each needs population and food upkeep.
-  * Orders: **N** follow, **J** march to the cursor and attack, **P** guard home.
+  * The **Army panel (O)** selects a squad and how many of each unit type. You can form up to 5 squads plus a reserve. The selected soldiers closest to the target take the order.
+  * Orders:
+    * follow
+    * guard home
+    * attack-move
+    * hold a spot
+    * escort caravans (escorts split among your carts)
+    * scout (wide roaming, extra vision, never fights, reports enemy Keeps)
+    * wander an area
+    * spread out (each soldier holds its own spot in a growing disc)
+  * Stances:
+    * aggressive: attacks anyone who comes close
+    * defensive: only fights lords who attacked you in the last 30 s, and beasts coming for you
+    * passive: never fights
+  * Hotkeys **N** / **J** / **P** (follow / attack-move to cursor / guard) apply to the current selection.
 * **Doctrines (K):** each Keep level from 2 to 5 unlocks a tier. Choose one of Trade, War or Arcane per tier; switching later costs 150%.
 * **Diplomacy (L):** peace pacts make two lords allies, with no friendly fire and shared vision.
   * Breaking a pact gives 2 minutes' warning.

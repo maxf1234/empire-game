@@ -114,3 +114,40 @@ test('account helpers', async () => {
   assert.strictEqual(reg, null);
   assert.strictEqual(auth.verifyRegistration('new@castle.org', '000000x'), 'Wrong code');
 });
+
+test('army selection, squads, orders and stances', async () => {
+  const { spawnUnit, armyOrder, armyStance, formSquad, armyGroups, selectUnits, updateUnits } = await import('../src/server/army');
+  const { w, acc, keep } = setup();
+  keep.level = 3;
+  const kd = BUILDING_BY_ID.barracks;
+  const bs = site(w, acc, 'barracks', keep.tx + 1, keep.ty + 1, 3, 9)!;
+  assert.strictEqual(placeBuilding(w, acc, 'barracks', bs[0], bs[1]), null);
+  const brk = [...w.buildings.values()].find(b => b.type === 'barracks')!;
+  brk.buildEnd = 0;
+  void kd;
+  for (let i = 0; i < 4; i++) spawnUnit(w, acc, brk, 0);   // spearmen
+  for (let i = 0; i < 3; i++) spawnUnit(w, acc, brk, 1);   // archers
+  const [cx, cy] = w.bcenter(brk);
+  // pick 2 spearmen + all archers, put them in squad 2
+  assert.strictEqual(selectUnits(w, acc, { n: { 0: 2 } }, cx, cy).length, 5);
+  assert.strictEqual(formSquad(w, acc, 2, { n: { 0: 2 } }), null);
+  const g = armyGroups(w, acc);
+  assert.deepStrictEqual(g.map(r => [r[0], r[1], r[2]]), [[0, 2, 0], [2, 2, 3]]);
+  // squad 2 spreads out; reserve holds
+  const tx = cx + 300, ty = cy + 200;
+  assert.strictEqual(armyOrder(w, acc, 'spread', tx, ty, { sq: 2 }), null);
+  const sq2 = [...w.footmen.values()].filter(f => f.squad === 2);
+  assert.ok(sq2.every(f => f.order === 'spread'));
+  assert.strictEqual(new Set(sq2.map(f => `${Math.round(f.ox)},${Math.round(f.oy)}`)).size, sq2.length, 'each soldier gets its own spot');
+  assert.ok([...w.footmen.values()].filter(f => f.squad === 0).every(f => f.order === 'guard'));
+  assert.strictEqual(armyOrder(w, acc, 'move', 0, 0, { sq: 0 }), 'Armies may not enter the Royal Town');
+  assert.strictEqual(armyOrder(w, acc, 'escort', NaN, NaN, { sq: 0 }), null);
+  assert.strictEqual(armyOrder(w, acc, 'scout', NaN, NaN, { sq: 0, n: { 0: 1 } }), null);
+  assert.strictEqual(armyOrder(w, acc, 'wander', tx, ty, { sq: 3 }), 'No soldiers match that selection');
+  assert.strictEqual(armyStance(w, acc, 'passive', { sq: 2 }), null);
+  assert.ok(sq2.every(f => f.stance === 'passive'));
+  // run the AI a while: nothing crashes and spread soldiers head for their spots
+  for (let i = 0; i < 200; i++) { w.time += 0.05; w.tick++; updateUnits(w); }
+  const dist = sq2.map(f => Math.hypot(f.x - f.ox, f.y - f.oy));
+  assert.ok(dist.every(d => d < 60), `spread soldiers reached their spots (${dist.map(Math.round)})`);
+});

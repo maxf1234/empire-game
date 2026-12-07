@@ -67,7 +67,7 @@ export interface MeState {
   invites: { tag: string; name: string }[];
   pop: [number, number, number, number];   // soldiers, workers wanted, housed, staffing
   mats: Record<string, number>; techs: (string | null)[];
-  army: { units: number; queued: number; cap: number; order: string };
+  army: { units: number; queued: number; cap: number; order: string; groups: (number | string)[][] };
   barracks: { id: number; q: string[]; left: number }[];
   diplo: { pacts: { id: number; name: string; breakIn: number; since: number }[]; offers: { id: number; name: string }[] };
   vis: number[][]; caravans: number;

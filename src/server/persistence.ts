@@ -19,7 +19,7 @@ export function serialize(w: World): string {
     queue: b.queue || [], trainEnd: b.trainEnd || 0, connected: b.connected,
   }));
   const units = [...w.footmen.values()].filter(f => f.hp > 0).map(f => ({
-    id: f.id, owner: f.owner, barracks: f.barracks, utype: f.utype, lvl: f.lvl, order: f.order, ox: f.ox, oy: f.oy,
+    id: f.id, owner: f.owner, barracks: f.barracks, utype: f.utype, lvl: f.lvl, order: f.order, ox: f.ox, oy: f.oy, squad: f.squad, stance: f.stance,
     goods: f.goods, dest: f.dest, speed: f.speed, x: Math.round(f.x), y: Math.round(f.y), hp: Math.round(f.hp), maxHp: f.maxHp,
   }));
   const pacts = [...w.pacts.values()];
@@ -74,7 +74,7 @@ export function load(file: string): World | null {
   for (const a of w.accounts.values()) if (a.clan && !w.clans.has(a.clan)) a.clan = null;
   for (const u of (data.units || []) as Footman[]) {
     if (!w.accounts.has(u.owner)) continue;
-    w.footmen.set(u.id, { ...u, angle: 0, targetKind: '', target: 0, attackReady: 0, nextThink: 0, slowUntil: 0, swingT: -10 });
+    w.footmen.set(u.id, { ...u, squad: u.squad ?? 0, stance: u.stance ?? 'aggressive', angle: 0, targetKind: '', target: 0, attackReady: 0, nextThink: 0, slowUntil: 0, swingT: -10 });
   }
   for (const pc of (data.pacts || []) as { a: number; b: number; since: number; breakAt: number }[]) {
     if (w.accounts.has(pc.a) && w.accounts.has(pc.b)) w.pacts.set(w.pactKey(pc.a, pc.b), pc);

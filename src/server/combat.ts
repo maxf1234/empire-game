@@ -51,6 +51,12 @@ function breakShield(w: World, src: Source) {
 }
 
 // ------------------------------------------------------------------ damage
+/** Remember who attacked whom, so defensive soldiers know whom to fight back. */
+function provoke(w: World, victim: number, src: Source) {
+  if (!src.acc || src.acc === victim) return;
+  w.accounts.get(victim)?.rt.foes.set(src.acc, w.time);
+}
+
 export function hurtPlayer(w: World, v: Player, amount: number, src: Source): number {
   if (!v.alive || amount <= 0) return 0;
   if (w.isSafe(v.x, v.y)) return 0;
@@ -63,6 +69,7 @@ export function hurtPlayer(w: World, v: Player, amount: number, src: Source): nu
   dmg *= 1 - dr;
   if (v.acc.traitorUntil > w.time && src.acc) dmg *= 1.25;
   v.hp -= dmg;
+  provoke(w, v.id, src);
   v.lastCombat = w.time;
   if (src.acc) { v.lastHitBy = src.acc; v.lastHitTime = w.time; }
   if (v.recallAt) { v.recallAt = 0; w.toast(v.id, 'Recall interrupted!', 'bad'); }
@@ -91,6 +98,7 @@ export function hurtFootman(w: World, f: Footman, amount: number, src: Source): 
   if (src.acc && w.friendly(src.acc, f.owner)) return 0;
   const dmg = amount * pvpMult(w, src.acc, f.owner);
   f.hp -= dmg;
+  provoke(w, f.owner, src);
   w.ev(f.x, f.y - 20, [E.HIT, Math.round(dmg), 1, f.id]);
   if (src.kind === 'p') { f.targetKind = 'p'; f.target = src.acc; breakShield(w, src); }
   if (f.hp <= 0) {
@@ -109,6 +117,7 @@ export function hurtBuilding(w: World, b: Building, amount: number, src: Source)
   if (src.kind === 'm') return 0;
   const dmg = amount * pvpMult(w, src.acc, b.owner);
   b.hp -= dmg;
+  provoke(w, b.owner, src);
   b.lastHit = w.time;
   const [cx, cy] = w.bcenter(b);
   w.ev(cx, cy - 10, [E.HIT, Math.round(dmg), 2, b.id]);

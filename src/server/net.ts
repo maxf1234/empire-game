@@ -17,7 +17,7 @@ import { useAbility } from './abilities';
 import { usePotion, throwBomb } from './combat';
 import { buy, equip, switchWeapon, trade, placeBounty, give, forgeWeapon } from './shop';
 import { clanOp, clanInfo } from './clans';
-import { trainUnit, armyOrder, chooseTech, armySize, soldiersOf } from './army';
+import { trainUnit, armyOrder, armyStance, formSquad, armyGroups, parseSel, chooseTech, armySize, soldiersOf } from './army';
 import { pactOp, diplomacyInfo } from './diplomacy';
 
 import {
@@ -335,8 +335,12 @@ export class Net {
       }
       case 'train': this.err(c, trainUnit(w, acc, num(msg.b), String(msg.u))); this.sendMe(c); return;
       case 'army': {
-        const o = msg.o === 'follow' || msg.o === 'move' ? msg.o : 'guard';
-        return this.err(c, armyOrder(w, acc, o, num(msg.x), num(msg.y)));
+        const sel = parseSel(msg.sel);
+        if (msg.s) this.err(c, armyStance(w, acc, msg.s, sel));
+        else if (msg.squad !== undefined) this.err(c, formSquad(w, acc, num(msg.squad), sel));
+        else this.err(c, armyOrder(w, acc, msg.o, num(msg.x), num(msg.y), sel));
+        this.sendMe(c);
+        return;
       }
       case 'tech': this.err(c, chooseTech(w, acc, String(msg.id))); this.sendMe(c); return;
       case 'pact': this.err(c, pactOp(w, acc, String(msg.op), msg.id ?? msg.name)); this.sendMe(c); return;
@@ -540,7 +544,7 @@ export class Net {
       hp: p ? Math.ceil(p.hp) : 0, maxHp: p ? p.maxHp : 0, titles: acc.titles,
       dayTime: t, ...clanInfo(w, acc),
       pop: [rt.popUnits, rt.popWork, rt.pop, +rt.staff.toFixed(2)], mats: acc.mats, techs: acc.techs,
-      army: { ...armySize(w, acc), order: soldiersOf(w, acc.id)[0]?.order || 'guard' },
+      army: { ...armySize(w, acc), order: soldiersOf(w, acc.id)[0]?.order || 'guard', groups: armyGroups(w, acc) },
       barracks: [...rt.bids].map(id => w.buildings.get(id)).filter(b => b && b.type === 'barracks')
         .map(b => ({ id: b!.id, q: b!.queue || [], left: b!.queue?.length ? Math.max(0, Math.round((b!.trainEnd || 0) - t)) : 0 })),
       diplo: diplomacyInfo(w, acc),
