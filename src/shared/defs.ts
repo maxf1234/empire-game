@@ -1,0 +1,247 @@
+// All game content definitions. Shared so the client can show costs/tooltips
+// and pre-validate actions; the server is always the authority.
+import { T, DEP } from './terrain';
+
+export const RES = ['gold', 'wood', 'stone', 'food', 'iron', 'crystal'] as const;
+export type ResName = typeof RES[number];
+export type Res = Record<ResName, number>;
+export type Cost = Partial<Res>;
+
+export const RES_INFO: Record<ResName, { name: string; icon: string; value: number; color: string }> = {
+  gold: { name: 'Gold', icon: '🪙', value: 1, color: '#f5c542' },
+  wood: { name: 'Wood', icon: '🪵', value: 1, color: '#b07a45' },
+  stone: { name: 'Stone', icon: '🪨', value: 1.5, color: '#a8a8a8' },
+  food: { name: 'Food', icon: '🌾', value: 1, color: '#e8d36a' },
+  iron: { name: 'Iron', icon: '⛓️', value: 3, color: '#8fa3b8' },
+  crystal: { name: 'Crystal', icon: '💎', value: 8, color: '#b57dff' },
+};
+
+export function emptyRes(): Res { return { gold: 0, wood: 0, stone: 0, food: 0, iron: 0, crystal: 0 }; }
+export function canAfford(have: Res, cost: Cost, mult = 1): boolean {
+  for (const k of RES) if ((cost[k] || 0) * mult > have[k] + 1e-6) return false;
+  return true;
+}
+export function payCost(have: Res, cost: Cost, mult = 1) {
+  for (const k of RES) have[k] -= Math.ceil((cost[k] || 0) * mult);
+}
+export function costValue(cost: Cost, mult = 1): number {
+  let v = 0;
+  for (const k of RES) v += (cost[k] || 0) * mult * RES_INFO[k].value;
+  return v;
+}
+export function scaleCost(cost: Cost, mult: number): Cost {
+  const c: Cost = {};
+  for (const k of RES) if (cost[k]) c[k] = Math.ceil(cost[k]! * mult);
+  return c;
+}
+export function costString(cost: Cost): string {
+  return RES.filter(k => cost[k]).map(k => `${RES_INFO[k].icon}${Math.ceil(cost[k]!)}`).join(' ');
+}
+
+// ---------------------------------------------------------------- Buildings
+export type ProdRule = 'farm' | 'forest' | 'hills' | 'iron' | 'gold' | 'crystal' | 'water' | 'wind';
+export interface TurretDef {
+  range: number; dmg: number; rate: number; proj: ProjType; splash?: number; chain?: number; siege?: boolean;
+}
+export interface BuildingDef {
+  id: string; name: string; desc: string; cat: 'core' | 'economy' | 'power' | 'military' | 'defense' | 'utility';
+  w: number; h: number; cost: Cost; hp: number;
+  power: number;               // + produces / - consumes
+  prod?: Cost;                 // base production per second (per yield unit if rule)
+  rule?: ProdRule;             // production depends on surroundings
+  ruleRadius?: number; ruleMin?: number; ruleCap?: number;
+  storage?: Cost;
+  turret?: TurretDef;
+  unlock: number;              // required keep level
+  max?: number;                // max per player
+  buildTime: number;           // seconds
+  vision?: number;
+  explode?: { dmg: number; r: number };
+}
+
+export const BUILDINGS: BuildingDef[] = [
+  { id: 'keep', name: 'Keep', cat: 'core', desc: 'Your seat of power. Claims territory, stores goods, generates gold and power, and shoots arrows at intruders. If it falls, your whole empire collapses.',
+    w: 3, h: 3, cost: {}, hp: 2600, power: 6, prod: { gold: 2 }, unlock: 1, max: 1, buildTime: 6,
+    storage: { gold: 1500, wood: 600, stone: 600, food: 600, iron: 300, crystal: 150 },
+    turret: { range: 290, dmg: 11, rate: 1.0, proj: 'arrow' } },
+  { id: 'farm', name: 'Farm', cat: 'economy', desc: 'Grows food on open grassland. Food feeds soldiers and can be sold.',
+    w: 2, h: 2, cost: { gold: 30, wood: 20 }, hp: 260, power: 0, prod: { food: 0.9 }, rule: 'farm', unlock: 1, buildTime: 5 },
+  { id: 'lumbermill', name: 'Lumber Mill', cat: 'economy', desc: 'Cuts nearby forest. Produces more wood the more forest tiles are within 4 tiles.',
+    w: 2, h: 2, cost: { gold: 45 }, hp: 300, power: -1, prod: { wood: 0.12 }, rule: 'forest', ruleRadius: 4, ruleMin: 3, ruleCap: 22, unlock: 1, buildTime: 5 },
+  { id: 'quarry', name: 'Quarry', cat: 'economy', desc: 'Quarries stone from hills within 3 tiles.',
+    w: 2, h: 2, cost: { gold: 60, wood: 30 }, hp: 420, power: -2, prod: { stone: 0.14 }, rule: 'hills', ruleRadius: 3, ruleMin: 3, ruleCap: 18, unlock: 1, buildTime: 6 },
+  { id: 'goldmine', name: 'Gold Mine', cat: 'economy', desc: 'Must be built on or next to a gold vein. Each vein tile within 2 tiles yields gold.',
+    w: 2, h: 2, cost: { gold: 140, wood: 60, stone: 40 }, hp: 450, power: -3, prod: { gold: 1.6 }, rule: 'gold', ruleRadius: 2, ruleMin: 1, ruleCap: 6, unlock: 1, buildTime: 8 },
+  { id: 'ironmine', name: 'Iron Mine', cat: 'economy', desc: 'Must be near iron ore in the hills.',
+    w: 2, h: 2, cost: { gold: 120, wood: 40, stone: 50 }, hp: 450, power: -3, prod: { iron: 0.45 }, rule: 'iron', ruleRadius: 2, ruleMin: 1, ruleCap: 5, unlock: 2, buildTime: 8 },
+  { id: 'crystalmine', name: 'Crystal Mine', cat: 'economy', desc: 'Extracts precious crystal from deposits high in the hills.',
+    w: 2, h: 2, cost: { gold: 300, stone: 100, iron: 40 }, hp: 520, power: -5, prod: { crystal: 0.22 }, rule: 'crystal', ruleRadius: 2, ruleMin: 1, ruleCap: 5, unlock: 3, buildTime: 10 },
+  { id: 'market', name: 'Market', cat: 'economy', desc: 'Merchants pay you taxes in gold. Also improves your exchange rates.',
+    w: 2, h: 2, cost: { gold: 200, wood: 80 }, hp: 360, power: -2, prod: { gold: 3 }, unlock: 1, buildTime: 8 },
+  { id: 'windmill', name: 'Windmill', cat: 'power', desc: 'Cheap power. +50% on hills where the wind blows strong.',
+    w: 2, h: 2, cost: { gold: 40, wood: 40 }, hp: 220, power: 6, rule: 'wind', unlock: 1, buildTime: 5 },
+  { id: 'watermill', name: 'Watermill', cat: 'power', desc: 'Strong power from nearby water (needs 2+ water tiles within 2).',
+    w: 2, h: 2, cost: { gold: 70, wood: 60, stone: 20 }, hp: 320, power: 3, rule: 'water', ruleRadius: 2, ruleMin: 2, ruleCap: 9, unlock: 1, buildTime: 6 },
+  { id: 'manashrine', name: 'Mana Shrine', cat: 'power', desc: 'Enormous arcane power. Detonates violently when destroyed.',
+    w: 3, h: 3, cost: { gold: 500, stone: 200, crystal: 60 }, hp: 900, power: 36, unlock: 3, buildTime: 14, explode: { dmg: 160, r: 170 } },
+  { id: 'treasury', name: 'Treasury', cat: 'utility', desc: 'Vaults that greatly raise how much you can store.',
+    w: 2, h: 2, cost: { gold: 150, stone: 80 }, hp: 950, power: 0, unlock: 1, buildTime: 8,
+    storage: { gold: 4000, wood: 1200, stone: 1200, food: 1200, iron: 600, crystal: 300 } },
+  { id: 'blacksmith', name: 'Blacksmith', cat: 'utility', desc: '+8% weapon damage and +5% armor per level (best blacksmith counts).',
+    w: 2, h: 2, cost: { gold: 200, stone: 60, iron: 50 }, hp: 500, power: -3, unlock: 2, max: 1, buildTime: 9 },
+  { id: 'temple', name: 'Temple', cat: 'utility', desc: 'Heals you and your clan nearby. Higher levels heal faster.',
+    w: 3, h: 3, cost: { gold: 350, stone: 150, crystal: 30 }, hp: 800, power: -3, unlock: 2, buildTime: 12 },
+  { id: 'watchtower', name: 'Watchtower', cat: 'utility', desc: 'Reveals enemies far around it on your minimap and warns you of intruders.',
+    w: 1, h: 1, cost: { wood: 40, stone: 20 }, hp: 300, power: -1, unlock: 1, buildTime: 4, vision: 750 },
+  { id: 'barracks', name: 'Barracks', cat: 'military', desc: 'Trains footmen that guard your lands. Each footman eats food.',
+    w: 3, h: 3, cost: { gold: 300, wood: 120, stone: 100 }, hp: 900, power: -3, unlock: 2, buildTime: 12 },
+  { id: 'archertower', name: 'Archer Tower', cat: 'defense', desc: 'Rapid arrows at enemies in range.',
+    w: 2, h: 2, cost: { gold: 100, wood: 60, stone: 30 }, hp: 500, power: -1, unlock: 1, buildTime: 6,
+    turret: { range: 310, dmg: 12, rate: 0.85, proj: 'arrow' } },
+  { id: 'cannontower', name: 'Cannon Tower', cat: 'defense', desc: 'Slow, devastating explosive shots.',
+    w: 2, h: 2, cost: { gold: 280, stone: 150, iron: 60 }, hp: 800, power: -3, unlock: 2, buildTime: 10,
+    turret: { range: 370, dmg: 46, rate: 2.6, proj: 'cannon', splash: 70 } },
+  { id: 'magetower', name: 'Mage Tower', cat: 'defense', desc: 'Chain lightning arcs between up to 3 enemies.',
+    w: 2, h: 2, cost: { gold: 450, stone: 120, crystal: 60 }, hp: 620, power: -6, unlock: 3, buildTime: 12,
+    turret: { range: 350, dmg: 28, rate: 1.7, proj: 'lightning', chain: 3 } },
+  { id: 'trebuchet', name: 'Trebuchet', cat: 'military', desc: 'Siege engine. Hurls boulders at enemy BUILDINGS up to 720px away. Build it at your border to besiege a neighbor.',
+    w: 3, h: 3, cost: { gold: 600, wood: 300, iron: 100 }, hp: 700, power: -4, unlock: 3, buildTime: 14,
+    turret: { range: 720, dmg: 95, rate: 4.5, proj: 'boulder', splash: 50, siege: true } },
+  { id: 'wall', name: 'Stone Wall', cat: 'defense', desc: 'Blocks movement. Cheap and sturdy.',
+    w: 1, h: 1, cost: { stone: 6 }, hp: 700, power: 0, unlock: 1, buildTime: 2 },
+  { id: 'gate', name: 'Gate', cat: 'defense', desc: 'A wall that you and your clan can walk through.',
+    w: 1, h: 1, cost: { wood: 10, stone: 10 }, hp: 550, power: 0, unlock: 1, buildTime: 3 },
+];
+export const BUILDING_BY_ID: Record<string, BuildingDef> = Object.fromEntries(BUILDINGS.map(b => [b.id, b]));
+export const BUILDING_INDEX: Record<string, number> = Object.fromEntries(BUILDINGS.map((b, i) => [b.id, i]));
+
+export const KEEP_UPGRADE: Cost[] = [
+  {}, {},
+  { gold: 600, wood: 300, stone: 300 },
+  { gold: 2000, wood: 800, stone: 900, iron: 200 },
+  { gold: 6000, wood: 2000, stone: 2500, iron: 600, crystal: 150 },
+  { gold: 15000, wood: 4000, stone: 6000, iron: 1500, crystal: 500 },
+];
+export function upgradeCost(def: BuildingDef, toLevel: number): Cost {
+  if (def.id === 'keep') return KEEP_UPGRADE[toLevel] || {};
+  return scaleCost(def.cost, 1.1 * Math.pow(1.65, toLevel - 1));
+}
+export function buildingValue(def: BuildingDef, level: number): number {
+  let v = costValue(def.id === 'keep' ? { gold: 300 } : def.cost);
+  for (let l = 2; l <= level; l++) v += costValue(upgradeCost(def, l));
+  return v;
+}
+export function levelMult(level: number): number { return 1 + 0.5 * (level - 1); }
+export function hpMult(level: number): number { return 1 + 0.35 * (level - 1); }
+export function keepRadius(level: number): number { return 10 + 3 * (level - 1); } // tiles
+
+export function ruleMatches(rule: ProdRule, raw: number): boolean {
+  const t = raw & 15, d = raw >> 4;
+  switch (rule) {
+    case 'forest': return t === T.FOREST;
+    case 'hills': return t === T.HILLS || t === T.MOUNTAIN;
+    case 'iron': return d === DEP.IRON;
+    case 'gold': return d === DEP.GOLD;
+    case 'crystal': return d === DEP.CRYSTAL;
+    case 'water': return t === T.WATER || t === T.DEEP;
+    default: return false;
+  }
+}
+
+// ---------------------------------------------------------------- Weapons & armor
+export type ProjType = 'arrow' | 'bolt' | 'quarrel' | 'fireball' | 'cannon' | 'lightning' | 'boulder' | 'bomb' | 'meteor' | 'magic';
+export const PROJ_TYPES: ProjType[] = ['arrow', 'bolt', 'quarrel', 'fireball', 'cannon', 'lightning', 'boulder', 'bomb', 'meteor', 'magic'];
+
+export interface WeaponDef {
+  id: string; name: string; kind: 'melee' | 'ranged'; dmg: number; rate: number;
+  range: number; arc?: number; speed?: number; proj?: ProjType; splash?: number;
+  bld: number; cost: Cost; level: number; desc: string;
+}
+export const WEAPONS: WeaponDef[] = [
+  { id: 'sword', name: 'Short Sword', kind: 'melee', dmg: 14, rate: 0.42, range: 62, arc: 1.7, bld: 1, cost: {}, level: 1, desc: 'Reliable melee blade.' },
+  { id: 'wand', name: 'Apprentice Wand', kind: 'ranged', dmg: 9, rate: 0.36, range: 520, speed: 640, proj: 'bolt', bld: 0.6, cost: {}, level: 1, desc: 'Quick magic bolts.' },
+  { id: 'bow', name: 'Longbow', kind: 'ranged', dmg: 14, rate: 0.6, range: 660, speed: 780, proj: 'arrow', bld: 0.5, cost: { gold: 150, wood: 60 }, level: 1, desc: 'Long range arrows.' },
+  { id: 'axe', name: 'Battle Axe', kind: 'melee', dmg: 25, rate: 0.72, range: 68, arc: 2.1, bld: 1.6, cost: { gold: 260, iron: 30 }, level: 3, desc: 'Wide, heavy cleaves. Good against buildings.' },
+  { id: 'crossbow', name: 'Crossbow', kind: 'ranged', dmg: 30, rate: 1.1, range: 760, speed: 980, proj: 'quarrel', bld: 0.6, cost: { gold: 450, wood: 80, iron: 60 }, level: 5, desc: 'Powerful piercing bolts.' },
+  { id: 'firestaff', name: 'Fire Staff', kind: 'ranged', dmg: 22, rate: 0.9, range: 600, speed: 520, proj: 'fireball', splash: 70, bld: 1.2, cost: { gold: 650, crystal: 40 }, level: 7, desc: 'Explosive fireballs.' },
+  { id: 'warhammer', name: 'Warhammer', kind: 'melee', dmg: 40, rate: 1.15, range: 76, arc: 1.9, bld: 3.2, cost: { gold: 850, iron: 120 }, level: 9, desc: 'Crushes walls and bones alike. 3x vs buildings.' },
+];
+export const WEAPON_BY_ID: Record<string, WeaponDef> = Object.fromEntries(WEAPONS.map(w => [w.id, w]));
+export const WEAPON_INDEX: Record<string, number> = Object.fromEntries(WEAPONS.map((w, i) => [w.id, i]));
+
+export interface ArmorDef { id: string; name: string; hp: number; dr: number; speed: number; cost: Cost; level: number; color: string }
+export const ARMORS: ArmorDef[] = [
+  { id: 'none', name: 'Tunic', hp: 0, dr: 0, speed: 0, cost: {}, level: 1, color: '#7a5c3c' },
+  { id: 'leather', name: 'Leather Armor', hp: 30, dr: 0.05, speed: 0, cost: { gold: 100, food: 40 }, level: 1, color: '#8b5a2b' },
+  { id: 'chain', name: 'Chainmail', hp: 70, dr: 0.12, speed: 0, cost: { gold: 350, iron: 60 }, level: 4, color: '#9aa4ad' },
+  { id: 'plate', name: 'Plate Armor', hp: 120, dr: 0.2, speed: -0.07, cost: { gold: 900, iron: 200 }, level: 8, color: '#c9d1d9' },
+  { id: 'enchanted', name: 'Enchanted Plate', hp: 170, dr: 0.26, speed: -0.04, cost: { gold: 2200, iron: 300, crystal: 120 }, level: 12, color: '#9f7bff' },
+];
+export const ARMOR_BY_ID: Record<string, ArmorDef> = Object.fromEntries(ARMORS.map(a => [a.id, a]));
+export const ARMOR_INDEX: Record<string, number> = Object.fromEntries(ARMORS.map((a, i) => [a.id, i]));
+
+export const CONSUMABLES = {
+  potion: { name: 'Health Potion', heal: 70, cost: { gold: 40, food: 20 } as Cost, max: 10, key: 'Z' },
+  bomb: { name: 'Fire Bomb', dmg: 65, r: 90, bld: 3, cost: { gold: 60, iron: 10 } as Cost, max: 10, key: 'X', range: 420 },
+};
+
+// ---------------------------------------------------------------- Abilities
+export interface AbilityDef {
+  id: string; name: string; icon: string; desc: string; cd: number; cost: Cost; useCost?: Cost;
+  level: number; target?: 'point' | 'building' | 'self'; range?: number;
+}
+export const ABILITIES: AbilityDef[] = [
+  { id: 'dash', name: 'Dash', icon: '💨', desc: 'Blink forward toward your cursor.', cd: 6, cost: { gold: 120 }, level: 1, target: 'point', range: 200 },
+  { id: 'heal', name: 'Second Wind', icon: '❤️', desc: 'Restore 40% of max health over 3 seconds.', cd: 25, cost: { gold: 150, food: 50 }, level: 2, target: 'self' },
+  { id: 'ironskin', name: 'Iron Skin', icon: '🛡️', desc: 'Take 55% less damage for 4 seconds.', cd: 22, cost: { gold: 200, iron: 30 }, level: 3, target: 'self' },
+  { id: 'warcry', name: 'War Cry', icon: '📯', desc: 'You and nearby clanmates gain +30% speed and +15% damage for 6s.', cd: 30, cost: { gold: 250 }, level: 4, target: 'self' },
+  { id: 'fireball', name: 'Fireball', icon: '🔥', desc: 'Hurl a huge fireball: 48 damage in a wide area.', cd: 8, cost: { gold: 300, crystal: 10 }, level: 3, target: 'point', range: 650 },
+  { id: 'frostnova', name: 'Frost Nova', icon: '❄️', desc: 'Freeze enemies around you: 22 damage and 50% slow for 3s.', cd: 14, cost: { gold: 300, crystal: 15 }, level: 5, target: 'self' },
+  { id: 'cloak', name: 'Shadow Cloak', icon: '👤', desc: 'Become invisible to enemies for 8s. Attacking reveals you.', cd: 35, cost: { gold: 400, crystal: 20 }, level: 6, target: 'self' },
+  { id: 'eagle', name: 'Eagle Eye', icon: '🦅', desc: 'Reveal cloaked enemies and see further for 10s.', cd: 30, cost: { gold: 200 }, level: 4, target: 'self' },
+  { id: 'sabotage', name: 'Sabotage', icon: '🔧', desc: 'Disable an enemy building for 25s: no production, no turret fire.', cd: 30, cost: { gold: 400, iron: 40 }, useCost: { crystal: 15 }, level: 5, target: 'building', range: 420 },
+  { id: 'blackout', name: 'Blackout', icon: '⚡', desc: "Hex an enemy building: its owner's entire power grid goes dark for 20s.", cd: 60, cost: { gold: 800, crystal: 60 }, useCost: { crystal: 50 }, level: 8, target: 'building', range: 420 },
+  { id: 'pillage', name: 'Pillage', icon: '💰', desc: 'For 6s, damage you deal to buildings steals gold from their owner.', cd: 25, cost: { gold: 350 }, level: 5, target: 'self' },
+  { id: 'recall', name: 'Recall', icon: '🏰', desc: 'Channel for 3s, then teleport home to your Keep (or the Royal Town).', cd: 45, cost: { gold: 150 }, level: 2, target: 'self' },
+  { id: 'meteor', name: 'Meteor Strike', icon: '☄️', desc: 'Call down a meteor after 1.5s: 140 damage, double vs buildings.', cd: 50, cost: { gold: 1500, crystal: 120 }, useCost: { crystal: 40 }, level: 10, target: 'point', range: 750 },
+];
+export const ABILITY_BY_ID: Record<string, AbilityDef> = Object.fromEntries(ABILITIES.map(a => [a.id, a]));
+
+// ---------------------------------------------------------------- Classes
+export interface ClassDef {
+  id: string; name: string; desc: string; hp: number; speed: number; melee: number; ranged: number;
+  ability: number; cdr: number; buildCost: number; buildHp: number; turret: number; income: number; weapon: string; icon: string;
+}
+export const CLASSES: ClassDef[] = [
+  { id: 'knight', name: 'Knight', icon: '⚔️', desc: '+40 health, +12% melee damage. Starts with a sword.', hp: 40, speed: 0, melee: 0.12, ranged: 0, ability: 0, cdr: 0, buildCost: 0, buildHp: 0, turret: 0, income: 0, weapon: 'sword' },
+  { id: 'ranger', name: 'Ranger', icon: '🏹', desc: '+10% speed, +15% ranged damage. Starts with a longbow.', hp: 0, speed: 0.1, melee: 0, ranged: 0.15, ability: 0, cdr: 0, buildCost: 0, buildHp: 0, turret: 0, income: 0, weapon: 'bow' },
+  { id: 'mage', name: 'Mage', icon: '🔮', desc: '+25% ability damage, 20% shorter cooldowns. Starts with a wand.', hp: -10, speed: 0, melee: 0, ranged: 0.05, ability: 0.25, cdr: 0.2, buildCost: 0, buildHp: 0, turret: 0, income: 0, weapon: 'wand' },
+  { id: 'builder', name: 'Architect', icon: '🏗️', desc: 'Buildings cost 15% less, have +20% health, towers deal +15% damage.', hp: 0, speed: 0, melee: 0, ranged: 0, ability: 0, cdr: 0, buildCost: 0.15, buildHp: 0.2, turret: 0.15, income: 0, weapon: 'sword' },
+  { id: 'lord', name: 'Merchant Lord', icon: '👑', desc: '+15% income from all sources.', hp: 0, speed: 0, melee: 0, ranged: 0, ability: 0, cdr: 0, buildCost: 0, buildHp: 0, turret: 0, income: 0.15, weapon: 'sword' },
+];
+export const CLASS_BY_ID: Record<string, ClassDef> = Object.fromEntries(CLASSES.map(c => [c.id, c]));
+
+// ---------------------------------------------------------------- Monsters
+export interface MonsterDef {
+  id: string; name: string; hp: number; dmg: number; rate: number; speed: number; r: number;
+  range: number; aggro: number; ranged?: boolean; biomes: number[]; loot: Cost; xp: number; color: string;
+}
+export const MONSTERS: MonsterDef[] = [
+  { id: 'wolf', name: 'Wolf', hp: 45, dmg: 7, rate: 0.9, speed: 165, r: 12, range: 30, aggro: 280, biomes: [T.FOREST, T.GRASS], loot: { gold: 7 }, xp: 10, color: '#6b6b70' },
+  { id: 'boar', name: 'Wild Boar', hp: 70, dmg: 9, rate: 1.1, speed: 135, r: 14, range: 30, aggro: 200, biomes: [T.GRASS, T.PLAINS], loot: { gold: 8, food: 8 }, xp: 12, color: '#7a4e32' },
+  { id: 'bandit', name: 'Bandit', hp: 85, dmg: 10, rate: 0.9, speed: 150, r: 13, range: 34, aggro: 300, biomes: [T.PLAINS, T.SAND], loot: { gold: 20 }, xp: 18, color: '#7b2d26' },
+  { id: 'archer', name: 'Bandit Archer', hp: 55, dmg: 8, rate: 1.4, speed: 140, r: 13, range: 380, aggro: 420, ranged: true, biomes: [T.PLAINS, T.SAND, T.GRASS], loot: { gold: 18, wood: 6 }, xp: 18, color: '#3e5a2c' },
+  { id: 'troll', name: 'Hill Troll', hp: 320, dmg: 22, rate: 1.5, speed: 95, r: 22, range: 44, aggro: 260, biomes: [T.HILLS], loot: { gold: 45, stone: 25 }, xp: 55, color: '#5e7a5a' },
+  { id: 'golem', name: 'Crystal Golem', hp: 520, dmg: 30, rate: 1.8, speed: 80, r: 24, range: 48, aggro: 240, biomes: [T.HILLS], loot: { gold: 70, crystal: 8, iron: 10 }, xp: 85, color: '#8f7ad6' },
+];
+export const MONSTER_INDEX: Record<string, number> = Object.fromEntries(MONSTERS.map((m, i) => [m.id, i]));
+
+export const FOOTMAN = { hp: 130, dmg: 11, rate: 0.9, speed: 145, r: 13, range: 34, guard: 360, leash: 520, food: 0.15 };
+
+export function netWorthValue(res: Res): number {
+  let v = 0;
+  for (const k of RES) v += res[k] * RES_INFO[k].value;
+  return v;
+}
+
+export const PLAYER_COLORS = ['#e6194b', '#3cb44b', '#ffe119', '#4363d8', '#f58231', '#911eb4', '#42d4f4', '#f032e6', '#bfef45', '#fabed4', '#469990', '#dcbeff', '#9a6324', '#fffac8', '#800000', '#aaffc3', '#808000', '#ffd8b1', '#000075', '#ffffff'];

@@ -1,0 +1,64 @@
+// Core tunables shared by client and server.
+export const TILE = 32;                 // pixels per tile
+export const CHUNK = 16;                // tiles per terrain chunk
+export const TICK_RATE = 20;            // server simulation ticks / second
+export const DT = 1 / TICK_RATE;
+export const BUILDING_SNAPSHOT_EVERY = 5; // ticks
+export const ME_EVERY = 5;              // ticks between private-state updates
+
+export const PLAYER_RADIUS = 14;
+export const PLAYER_SPEED = 185;        // px / s
+export const BASE_HP = 100;
+
+export const SAFE_RADIUS_TILES = 12;    // the Royal Town in the center: no combat
+export const VIEW_HALF_W = 1500;        // interest-management half extents (px)
+export const VIEW_HALF_H = 1000;
+
+export const MAX_CLAN = 5;
+export const CLAN_COST = 500;
+export const SPAWN_SHIELD = 300;        // s - newbie / respawn protection
+export const RESPAWN_TIME = 8;          // s
+export const KILL_LOOT = 0.2;           // killer takes 20% of victim's wealth
+export const TRAITOR_TIME = 600;        // s - betrayal mark
+export const DAY_LENGTH = 720;          // s for a full day/night cycle
+
+export const MAX_LEVEL = 50;
+export const MAX_BUILDING_LEVEL = 5;
+
+// The map grows with the number of citizens of the realm.
+export const AREA_PER_PLAYER = 8000;    // tiles^2
+export const MIN_PLAYERS_FOR_SIZE = 20;
+export function worldRadiusTiles(numAccounts: number): number {
+  const n = Math.max(MIN_PLAYERS_FOR_SIZE, numAccounts);
+  return Math.round(Math.sqrt((n * AREA_PER_PLAYER) / Math.PI));
+}
+
+export function xpForLevel(level: number): number {
+  return Math.round(80 * Math.pow(level - 1, 1.8));
+}
+export function levelForXp(xp: number): number {
+  let l = 1;
+  while (l < MAX_LEVEL && xp >= xpForLevel(l + 1)) l++;
+  return l;
+}
+
+// Input bitmask
+export const KEY_UP = 1, KEY_DOWN = 2, KEY_LEFT = 4, KEY_RIGHT = 8;
+
+export function keysToVector(keys: number): [number, number] {
+  let x = 0, y = 0;
+  if (keys & KEY_UP) y -= 1;
+  if (keys & KEY_DOWN) y += 1;
+  if (keys & KEY_LEFT) x -= 1;
+  if (keys & KEY_RIGHT) x += 1;
+  if (x && y) { x *= Math.SQRT1_2; y *= Math.SQRT1_2; }
+  return [x, y];
+}
+
+// Player status flags (sent in snapshots)
+export const F_SHIELD = 1, F_CLOAK = 2, F_IRONSKIN = 4, F_HASTE = 8, F_SLOW = 16,
+  F_CROWN = 32, F_TRAITOR = 64, F_DEAD = 128, F_ATTACK = 256, F_RECALL = 512,
+  F_WARCRY = 1024, F_BOUNTY = 2048, F_REVOLT_TARGET = 4096, F_PILLAGE = 8192;
+
+// Building flags
+export const BF_CONSTRUCTING = 1, BF_DISABLED = 2, BF_UNPOWERED = 4, BF_BLACKOUT = 8, BF_COLLAPSING = 16;

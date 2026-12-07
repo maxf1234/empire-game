@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Empire — Build. Conquer. Survive.</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏰</text></svg>">
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="login">
+  <canvas id="loginbg"></canvas>
+  <div class="login-card">
+    <h1>EMPIRE</h1>
+    <div class="tagline">Build. Conquer. Survive. A realm that never sleeps.</div>
+    <div class="fields">
+      <input id="lname" placeholder="Your name" maxlength="16" autocomplete="username">
+      <input id="lpass" type="password" placeholder="Password" maxlength="64" autocomplete="current-password">
+    </div>
+    <div class="label">Choose your path</div>
+    <div id="classes"></div>
+    <div class="label">Your banner</div>
+    <div id="colors"></div>
+    <button id="play">⚔️ Enter the Realm</button>
+    <div id="lerr"></div>
+    <div class="hint">A new name creates a new lord. Use the same name and password to return.</div>
+  </div>
+</div>
+
+<div id="hud" class="hidden">
+  <div id="resbar" class="ui-block"></div>
+  <div id="status"></div>
+
+  <div id="topright" class="ui-block">
+    <canvas id="minimap" width="180" height="180" title="Click for the world map (M)"></canvas>
+    <div id="lbmini"></div>
+  </div>
+
+  <div id="menu" class="ui-block">
+    <button id="menu-build" title="Build (B)">🔨<span>B</span></button>
+    <button id="menu-shop" title="Shop (V)">🛒<span>V</span></button>
+    <button id="menu-clan" title="Clan (C)">🛡️<span>C</span></button>
+    <button id="menu-ranks" title="Rankings (Tab)">🏆<span>Tab</span></button>
+    <button id="menu-map" title="World map (M)">🗺️<span>M</span></button>
+    <button id="menu-help" title="How to play (H)">📜<span>H</span></button>
+    <button id="menu-sound" title="Sound">🔊</button>
+    <button id="menu-music" title="Music">🎵</button>
+  </div>
+
+  <div id="bottom" class="ui-block">
+    <div id="vitals">
+      <div id="lvlbadge"><span id="lvl">1</span></div>
+      <div class="bars">
+        <div id="hpbar"><div id="hpfill"></div><span id="hptext"></span></div>
+        <div id="xpbar"><div id="xpfill"></div></div>
+      </div>
+    </div>
+    <div id="slots">
+      <div id="weapons"></div>
+      <div class="sep"></div>
+      <div id="abilities"></div>
+      <div class="sep"></div>
+      <div id="potions" class="slot consum"></div>
+      <div id="bombs" class="slot consum"></div>
+    </div>
+  </div>
+
+  <div id="chat" class="ui-block">
+    <div id="chatlog"></div>
+    <div id="chatrow"><button id="chat-ch" class="chat-ch">All</button><input id="chatin" maxlength="200" placeholder="Press Enter to chat · /help for commands"></div>
+  </div>
+
+  <div id="toasts"></div>
+
+  <div id="panel" class="hidden ui-block">
+    <div id="panel-head"><span id="panel-title"></span><button id="panel-close">✕</button></div>
+    <div id="panel-body"></div>
+  </div>
+
+  <div id="bigmap" class="hidden"><canvas id="bigmapc"></canvas><div class="bmhint">World map — click or press M to close</div></div>
+
+  <div id="death" class="hidden">
+    <div class="dtitle">YOU HAVE FALLEN</div>
+    <div class="dsub">Rising again in <span id="death-t">8</span>…</div>
+  </div>
+  <div id="disconnected" class="hidden">Connection lost — reconnecting…</div>
+</div>
+<script src="client.js"></script>
+</body>
+</html>

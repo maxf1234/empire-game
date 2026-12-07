@@ -1,0 +1,702 @@
+import {
+  BUILDINGS, BUILDING_BY_ID, BuildingDef, RES, RES_INFO, WEAPONS, WEAPON_BY_ID, ARMORS, ARMOR_BY_ID, ABILITIES, ABILITY_BY_ID,
+  CLASSES, CONSUMABLES, Cost, canAfford, costString, upgradeCost, levelMult, hpMult, keepRadius, ruleMatches, scaleCost,
+  CLASS_BY_ID, MONSTERS, PLAYER_COLORS, Res,
+} from '../../shared/defs';
+import { TILE, CLAN_COST, MAX_CLAN, SAFE_RADIUS_TILES, MAX_BUILDING_LEVEL } from '../../shared/constants';
+import { T, TILE_INFO } from '../../shared/terrain';
+import type { GameState, CBuilding } from '../state';
+import { conn } from '../net';
+import { audio } from '../audio';
+import { buildingSprite } from '../render/sprites';
+import { renderMinimapTerrain } from '../render/terrain';
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+function el(tag: string, cls = '', html = ''): HTMLElement {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (html) e.innerHTML = html;
+  return e;
+}
+function esc(s: string) { return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!)); }
+export function fmt(n: number): string {
+  n = Math.floor(n);
+  if (Math.abs(n) >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+  if (Math.abs(n) >= 1e4) return (n / 1e3).toFixed(1) + 'k';
+  return String(n);
+}
+function fmtRate(n: number): string { const s = Math.abs(n) >= 10 ? n.toFixed(0) : n.toFixed(1); return (n >= 0 ? '+' : '') + s; }
+function mmss(s: number) { s = Math.max(0, Math.floor(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
+
+export type PanelKind = 'build' | 'shop' | 'clan' | 'help' | 'ranks' | 'building' | null;
+
+export class UI {
+  panel: PanelKind = null;
+  shopTab = 'weapons';
+  buildCat = 'all';
+  buildType: string | null = null;
+  selected = 0;
+  chatOpen = false;
+  chatCh: 'all' | 'clan' = 'all';
+  minimapImg: HTMLCanvasElement | null = null;
+  minimapR = 0;
+  bigMap = false;
+  private alerts: { x: number; y: number; t: number }[] = [];
+  private lastPanelRender = 0;
+  private panelDirty = true;
+  private iconCache = new Map<string, string>();
+
+  constructor(public st: GameState) {
+    $('menu-build').onclick = () => this.toggle('build');
+    $('menu-shop').onclick = () => this.toggle('shop');
+    $('menu-clan').onclick = () => this.toggle('clan');
+    $('menu-ranks').onclick = () => this.toggle('ranks');
+    $('menu-help').onclick = () => this.toggle('help');
+    $('menu-map').onclick = () => this.toggleBigMap();
+    $('menu-sound').onclick = () => { audio.toggleMute(); this.updateSoundBtn(); };
+    $('menu-music').onclick = () => { audio.toggleMusic(); this.updateSoundBtn(); };
+    $('panel-close').onclick = () => this.close();
+    $('minimap').onclick = () => this.toggleBigMap();
+    $('bigmap').onclick = () => this.toggleBigMap();
+    $('chat-ch').onclick = () => { this.chatCh = this.chatCh === 'all' ? 'clan' : 'all'; this.updateChatCh(); };
+    const ci = $<HTMLInputElement>('chatin');
+    ci.addEventListener('keydown', e => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        const text = ci.value.trim();
+        if (text) conn.send({ t: 'chat', ch: this.chatCh, text });
+        ci.value = '';
+        this.closeChat();
+      } else if (e.key === 'Escape') this.closeChat();
+      else if (e.key === 'Tab') { e.preventDefault(); this.chatCh = this.chatCh === 'all' ? 'clan' : 'all'; this.updateChatCh(); }
+    });
+    this.updateSoundBtn();
+    this.updateChatCh();
+  }
+
+  updateSoundBtn() {
+    $('menu-sound').textContent = audio.muted ? '🔇' : '🔊';
+    $('menu-music').style.opacity = audio.musicOn ? '1' : '0.4';
+  }
+  updateChatCh() {
+    const b = $('chat-ch');
+    b.textContent = this.chatCh === 'all' ? 'All' : 'Clan';
+    b.className = 'chat-ch ' + this.chatCh;
+  }
+
+  openChat() {
+    this.chatOpen = true;
+    $('chat').classList.add('open');
+    $<HTMLInputElement>('chatin').focus();
+  }
+  closeChat() {
+    this.chatOpen = false;
+    $('chat').classList.remove('open');
+    $<HTMLInputElement>('chatin').blur();
+  }
+
+  toggle(p: PanelKind) {
+    audio.play('click');
+    if (this.panel === p) this.close(); else this.open(p);
+  }
+  open(p: PanelKind) {
+    this.panel = p;
+    this.panelDirty = true;
+    $('panel').classList.remove('hidden');
+    this.renderPanel();
+  }
+  close() {
+    this.panel = null;
+    this.selected = 0;
+    $('panel').classList.add('hidden');
+  }
+  dirty() { this.panelDirty = true; }
+
+  toggleBigMap() {
+    this.bigMap = !this.bigMap;
+    $('bigmap').classList.toggle('hidden', !this.bigMap);
+  }
+
+  // ------------------------------------------------------------------ chat & toasts
+  chat(msg: any) {
+    const log = $('chatlog');
+    const line = el('div', 'chatline ' + (msg.ch || 'all'));
+    if (msg.ch === 'sys') line.innerHTML = `<span class="sys">${esc(msg.text)}</span>`;
+    else if (msg.ch === 'whisper') line.innerHTML = `<span class="ch">[${esc(msg.from)} → ${esc(msg.to)}]</span> ${esc(msg.text)}`;
+    else {
+      const tag = msg.clan ? `<span class="tag">[${esc(msg.clan)}]</span> ` : '';
+      line.innerHTML = `${msg.ch === 'clan' ? '<span class="ch">(clan)</span> ' : ''}${tag}<b style="color:${esc(msg.color || '#fff')}">${esc(msg.from)}</b>: ${esc(msg.text)}`;
+    }
+    log.appendChild(line);
+    while (log.children.length > 60) log.removeChild(log.firstChild!);
+    log.scrollTop = log.scrollHeight;
+    $('chat').classList.add('active');
+    clearTimeout((this as any)._chatT);
+    (this as any)._chatT = setTimeout(() => $('chat').classList.remove('active'), 9000);
+  }
+
+  toast(text: string, kind = 'info') {
+    const t = el('div', 'toast ' + kind, esc(text));
+    $('toasts').appendChild(t);
+    if (kind === 'bad') audio.play('error');
+    setTimeout(() => t.classList.add('fade'), 4200);
+    setTimeout(() => t.remove(), 5000);
+    while ($('toasts').children.length > 6) $('toasts').firstChild!.remove();
+  }
+
+  alert(x: number, y: number) {
+    this.alerts.push({ x, y, t: performance.now() });
+    audio.play('alert');
+  }
+
+  // ------------------------------------------------------------------ per-frame HUD
+  update() {
+    const st = this.st, me = st.me;
+    if (!me) return;
+    // resources
+    const rb = $('resbar');
+    let html = '';
+    for (const k of RES) {
+      const v = me.res[k], cap = me.caps[k], inc = me.inc[k] || 0;
+      const full = v >= cap - 0.5;
+      html += `<div class="res ${full ? 'full' : ''}" title="${RES_INFO[k].name}: ${Math.floor(v)} / ${Math.floor(cap)} (${fmtRate(inc)}/s)">
+        <span class="ic">${RES_INFO[k].icon}</span><span class="v">${fmt(v)}</span><span class="cap">/${fmt(cap)}</span>
+        <span class="inc ${inc < 0 ? 'neg' : ''}">${inc ? fmtRate(inc) : ''}</span></div>`;
+    }
+    const [pp, pc] = me.pow;
+    const effCls = me.blackout ? 'neg' : me.eff < 0.99 ? 'warn' : '';
+    html += `<div class="res power ${effCls}" title="Power produced / consumed. Below 100% your buildings slow down.">
+      <span class="ic">⚡</span><span class="v">${pp}/${pc}</span><span class="inc">${me.blackout ? 'BLACKOUT' : pc ? Math.round(me.eff * 100) + '%' : ''}</span></div>`;
+    html += `<div class="res nw" title="Net worth (rank #${me.rank}). Upkeep ${me.upk.toFixed(1)} gold/s"><span class="ic">🏆</span><span class="v">${fmt(me.nw)}</span><span class="inc">#${me.rank}</span></div>`;
+    rb.innerHTML = html;
+
+    // vitals
+    const hp = st.players.get(st.myId);
+    const hpv = hp ? hp.hp : me.hp, hpm = hp ? hp.maxHp : me.maxHp;
+    $('hpfill').style.width = `${Math.max(0, Math.min(100, hpv / Math.max(1, hpm) * 100))}%`;
+    $('hptext').textContent = `${Math.ceil(hpv)} / ${hpm}`;
+    const xpk = (me.xp - me.xpCur) / Math.max(1, me.xpNext - me.xpCur);
+    $('xpfill').style.width = `${Math.max(0, Math.min(100, xpk * 100))}%`;
+    $('lvl').textContent = String(me.lvl);
+
+    // weapons
+    const wb = $('weapons');
+    const wkey = me.weapons.join(',') + '|' + me.weapon;
+    if (wb.dataset.k !== wkey) {
+      wb.dataset.k = wkey;
+      wb.innerHTML = '';
+      me.weapons.forEach((id, i) => {
+        const w = WEAPON_BY_ID[id];
+        const b = el('div', 'slot weapon' + (id === me.weapon ? ' active' : ''), `<span class="key">${i + 1}</span><span class="wi">${weaponIcon(id)}</span>`);
+        b.title = `${w.name}: ${w.dmg} dmg, ${(1 / w.rate).toFixed(1)}/s ${w.kind}${w.bld !== 1 ? `, x${w.bld} vs buildings` : ''}`;
+        b.onclick = () => conn.send({ t: 'weapon', id });
+        wb.appendChild(b);
+      });
+    }
+    // abilities
+    const ab = $('abilities');
+    const keys = ['Q', 'E', 'R', 'F'];
+    if (ab.children.length !== 4) {
+      ab.innerHTML = '';
+      for (let i = 0; i < 4; i++) ab.appendChild(el('div', 'slot ability', `<span class="key">${keys[i]}</span><span class="ai"></span><div class="cd"></div><span class="cdt"></span>`));
+    }
+    for (let i = 0; i < 4; i++) {
+      const id = me.slots[i];
+      const s = ab.children[i] as HTMLElement;
+      const d = id ? ABILITY_BY_ID[id] : null;
+      (s.querySelector('.ai') as HTMLElement).textContent = d ? d.icon : '';
+      s.title = d ? `${d.name}: ${d.desc} (cooldown ${d.cd}s${d.useCost ? `, costs ${costString(d.useCost)}` : ''})` : 'Empty slot — learn abilities in the Shop (V)';
+      const cd = id ? me.cds[id] || 0 : 0;
+      const frac = d && cd ? Math.min(1, cd / (d.cd * (1 - CLASS_BY_ID[me.cls].cdr))) : 0;
+      (s.querySelector('.cd') as HTMLElement).style.height = `${frac * 100}%`;
+      (s.querySelector('.cdt') as HTMLElement).textContent = cd ? Math.ceil(cd).toString() : '';
+      s.classList.toggle('empty', !d);
+    }
+    $('potions').innerHTML = `<span class="key">Z</span>🧪<span class="cnt">${me.potions}</span>`;
+    $('bombs').innerHTML = `<span class="key">X</span>💣<span class="cnt">${me.bombs}</span>`;
+
+    // status banner
+    const lines: string[] = [];
+    const myP = st.players.get(st.myId);
+    const inTown = myP && Math.hypot(myP.x, myP.y) < SAFE_RADIUS_TILES * TILE;
+    if (me.dead) lines.push(`<span class="bad">💀 You have fallen. Respawning in ${Math.ceil(me.dead)}s…</span>`);
+    if (st.lb?.revolt) {
+      const r = st.lb.revolt;
+      lines.push(r.target === st.myId
+        ? `<span class="bad">🔥 THE REALM REVOLTS AGAINST YOU! ${mmss(r.left)} — everyone deals +50% damage to you.</span>`
+        : `<span class="warn">🔥 Peasant Revolt against <b>${esc(r.name || '?')}</b> — ${mmss(r.left)} left. Hit them for +50% damage!</span>`);
+    }
+    if (me.blackout) lines.push(`<span class="bad">🌑 Your power grid is hexed! Blackout ${me.blackout}s</span>`);
+    if (me.traitor) lines.push(`<span class="bad">🗡️ Marked as traitor (${mmss(me.traitor)}) — you take +25% damage</span>`);
+    if (me.recall) lines.push(`<span class="info">🏰 Recalling… ${me.recall.toFixed(1)}s</span>`);
+    if (me.shield > 0 && !me.dead) lines.push(`<span class="info">🛡️ Protected for ${mmss(me.shield)} — attacking anyone removes it</span>`);
+    if (inTown && !me.dead) lines.push(`<span class="good">🏛️ Royal Town — a safe haven. No fighting here.</span>`);
+    if (!me.keep && !me.dead) lines.push(`<span class="hint">👉 Walk out of the Royal Town and press <b>B</b> to found your <b>Keep</b>. Pick land near forests 🌲, hills ⛰️, water and gold veins ✨.</span>`);
+    else if (me.keep && me.nb < 5) lines.push(`<span class="hint">👉 Press <b>B</b>: build a Farm, Lumber Mill, Windmill (power ⚡) and a Quarry inside your territory.</span>`);
+    else if (me.keep && me.eff < 0.99 && !me.blackout) lines.push(`<span class="warn">⚡ Low power (${Math.round(me.eff * 100)}%)! Build Windmills or Watermills — buildings and towers slow down.</span>`);
+    if (me.upk > 0 && me.res.gold < 5 && me.inc.gold < 0) lines.push(`<span class="bad">💸 Can't pay upkeep — buildings are decaying!</span>`);
+    const sb = $('status');
+    const sh = lines.slice(0, 3).join('<br>');
+    if (sb.innerHTML !== sh) sb.innerHTML = sh;
+
+    // death overlay
+    $('death').classList.toggle('hidden', !me.dead);
+    if (me.dead) $('death-t').textContent = String(Math.ceil(me.dead));
+
+    // mini leaderboard
+    if (st.lb) {
+      const top = st.lb.top.slice(0, 5);
+      const h = `<div class="lbh">🏆 Richest <span class="online">${st.lb.players} online · ${st.lb.accounts} citizens</span></div>` + top.map((e, i) =>
+        `<div class="lbr ${e.id === st.myId ? 'me' : ''}"><span class="rk">${i === 0 ? '👑' : i + 1}</span><span class="dot" style="background:${esc(e.color)}"></span><span class="nm">${e.clan ? `[${esc(e.clan)}] ` : ''}${esc(e.name)}</span><span class="nw">${fmt(e.nw)}</span>${e.bounty ? `<span class="bty">🎯${fmt(e.bounty)}</span>` : ''}</div>`).join('');
+      const lb = $('lbmini');
+      if (lb.innerHTML !== h) lb.innerHTML = h;
+    }
+
+    const now = performance.now();
+    if (this.panel && (this.panelDirty || now - this.lastPanelRender > 500)) this.renderPanel();
+    this.drawMinimap($<HTMLCanvasElement>('minimap'), 180);
+    if (this.bigMap) this.drawMinimap($<HTMLCanvasElement>('bigmapc'), Math.min(window.innerHeight, window.innerWidth) * 0.8);
+  }
+
+  // ------------------------------------------------------------------ minimap
+  drawMinimap(c: HTMLCanvasElement, size: number) {
+    const st = this.st;
+    if (!st.mini || !st.terrain) return;
+    size = Math.round(size);
+    if (c.width !== size) { c.width = size; c.height = size; }
+    if (!this.minimapImg || this.minimapR !== st.R) {
+      this.minimapImg = renderMinimapTerrain(st, 220);
+      this.minimapR = st.R;
+    }
+    const ctx = c.getContext('2d')!;
+    const R = st.R * TILE;
+    const k = size / (2 * R);
+    const toM = (x: number, y: number) => [(x + R) * k, (y + R) * k];
+    ctx.imageSmoothingEnabled = true;
+    ctx.clearRect(0, 0, size, size);
+    ctx.save();
+    ctx.beginPath(); ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2); ctx.clip();
+    ctx.drawImage(this.minimapImg, 0, 0, size, size);
+    // town
+    ctx.fillStyle = 'rgba(255,230,150,0.7)';
+    const [tx, ty] = toM(0, 0);
+    ctx.beginPath(); ctx.arc(tx, ty, Math.max(2, SAFE_RADIUS_TILES * TILE * k), 0, Math.PI * 2); ctx.fill();
+    for (const [x, y, r, owner] of st.mini.keeps) {
+      const info = st.infos.get(owner);
+      const [mx, my] = toM(x, y);
+      ctx.fillStyle = (info?.color || '#fff') + '55';
+      ctx.strokeStyle = owner === st.myId ? '#fff' : st.friendly(owner, st.myId) ? '#80ff80' : (info?.color || '#fff');
+      ctx.lineWidth = owner === st.myId ? 2 : 1;
+      ctx.beginPath(); ctx.arc(mx, my, Math.max(3, r * TILE * k), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+    ctx.fillStyle = '#ffffff';
+    for (const [bx, by, w, h] of st.mini.mine) {
+      const [mx, my] = toM(bx * TILE, by * TILE);
+      ctx.fillRect(mx, my, Math.max(1.5, w * TILE * k), Math.max(1.5, h * TILE * k));
+    }
+    if (st.mini.tyrant) {
+      ctx.fillStyle = '#ff3030';
+      for (const [bx, by, w, h] of st.mini.tyrant) {
+        if (w < 0) { const [mx, my] = toM(bx, by); ctx.beginPath(); ctx.arc(mx, my, 4, 0, 6.3); ctx.fill(); continue; }
+        const [mx, my] = toM(bx * TILE, by * TILE);
+        ctx.fillRect(mx, my, Math.max(2, w * TILE * k), Math.max(2, h * TILE * k));
+      }
+    }
+    ctx.fillStyle = '#ff5050';
+    for (const [x, y] of st.mini.intel) { const [mx, my] = toM(x, y); ctx.beginPath(); ctx.arc(mx, my, 2.5, 0, 6.3); ctx.fill(); }
+    ctx.fillStyle = '#60ff60';
+    for (const [x, y] of st.mini.allies) { const [mx, my] = toM(x, y); ctx.beginPath(); ctx.arc(mx, my, 3, 0, 6.3); ctx.fill(); }
+    if (st.mini.crown) {
+      const [mx, my] = toM(st.mini.crown[0], st.mini.crown[1]);
+      ctx.font = `${Math.max(12, size / 16)}px sans-serif`; ctx.textAlign = 'center'; ctx.fillText('👑', mx, my + 5);
+    }
+    const now = performance.now();
+    this.alerts = this.alerts.filter(a => now - a.t < 4000);
+    for (const a of this.alerts) {
+      const [mx, my] = toM(a.x, a.y);
+      const p = ((now - a.t) / 700) % 1;
+      ctx.strokeStyle = `rgba(255,60,60,${1 - p})`; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(mx, my, 4 + p * 14, 0, 6.3); ctx.stroke();
+    }
+    const me = st.players.get(st.myId);
+    if (me) {
+      const [mx, my] = toM(me.x, me.y);
+      ctx.save(); ctx.translate(mx, my); ctx.rotate(me.a);
+      ctx.fillStyle = '#ffe14d'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(7, 0); ctx.lineTo(-5, -5); ctx.lineTo(-2, 0); ctx.lineTo(-5, 5); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(255,220,150,0.6)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(size / 2, size / 2, size / 2 - 1, 0, Math.PI * 2); ctx.stroke();
+  }
+
+  // ------------------------------------------------------------------ panels
+  renderPanel() {
+    this.lastPanelRender = performance.now();
+    this.panelDirty = false;
+    const body = $('panel-body'), title = $('panel-title');
+    const st = this.st, me = st.me;
+    if (!me) return;
+    const scroll = body.scrollTop;
+    switch (this.panel) {
+      case 'build': title.textContent = '🔨 Build'; body.innerHTML = this.buildHtml(); this.bindBuild(body); break;
+      case 'shop': title.textContent = '🛒 Shop & Market'; body.innerHTML = this.shopHtml(); this.bindShop(body); break;
+      case 'clan': title.textContent = '🛡️ Clan'; body.innerHTML = this.clanHtml(); this.bindClan(body); break;
+      case 'help': title.textContent = '📜 How to Play'; body.innerHTML = helpHtml(); break;
+      case 'ranks': title.textContent = '🏆 Rankings'; body.innerHTML = this.ranksHtml(); break;
+      case 'building': {
+        const b = st.buildings.get(this.selected);
+        if (!b) { this.close(); return; }
+        title.textContent = `${b.def.name} — Level ${b.level}`;
+        body.innerHTML = this.buildingHtml(b);
+        this.bindBuilding(body, b);
+        break;
+      }
+    }
+    body.scrollTop = scroll;
+  }
+
+  costHtml(cost: Cost, mult = 1): string {
+    const me = this.st.me!;
+    return RES.filter(k => cost[k]).map(k => {
+      const v = Math.ceil(cost[k]! * mult);
+      return `<span class="cost ${me.res[k] >= v ? '' : 'short'}">${RES_INFO[k].icon}${fmt(v)}</span>`;
+    }).join(' ') || '<span class="cost">Free</span>';
+  }
+
+  iconFor(def: BuildingDef): string {
+    const color = this.st.infos.get(this.st.myId)?.color || '#ffffff';
+    const key = def.id + color;
+    let url = this.iconCache.get(key);
+    if (!url) {
+      const spr = buildingSprite(def.id, def.w, def.h, 1, color);
+      const c = document.createElement('canvas');
+      c.width = 64; c.height = 64;
+      const ctx = c.getContext('2d')!;
+      const s = Math.min(64 / spr.width, 64 / spr.height);
+      ctx.drawImage(spr, (64 - spr.width * s) / 2, (64 - spr.height * s) / 2, spr.width * s, spr.height * s);
+      url = c.toDataURL();
+      this.iconCache.set(key, url);
+    }
+    return url;
+  }
+
+  buildHtml(): string {
+    const me = this.st.me!;
+    const keepLvl = me.keep?.level || 0;
+    const mult = 1 - CLASS_BY_ID[me.cls].buildCost;
+    const cats = [['all', 'All'], ['economy', 'Economy'], ['power', 'Power'], ['defense', 'Defense'], ['military', 'Military'], ['utility', 'Utility']];
+    let h = `<div class="tabs">${cats.map(([c, n]) => `<button class="tab ${this.buildCat === c ? 'on' : ''}" data-cat="${c}">${n}</button>`).join('')}</div>`;
+    if (!me.keep) h += `<div class="note">First, found your <b>Keep</b>. It claims territory around it — everything else must be built inside.</div>`;
+    h += '<div class="grid">';
+    for (const def of BUILDINGS) {
+      if (this.buildCat !== 'all' && def.cat !== this.buildCat && !(def.cat === 'core')) continue;
+      if (def.id === 'keep' && me.keep) continue;
+      if (def.id !== 'keep' && !me.keep) continue;
+      const locked = def.unlock > keepLvl && def.id !== 'keep';
+      const count = me.counts[def.id] || 0;
+      const maxed = !!def.max && count >= def.max;
+      const afford = canAfford(me.res as Res, def.cost, mult);
+      const pw = def.power ? `<span class="pw ${def.power > 0 ? 'pos' : 'neg'}">⚡${def.power > 0 ? '+' : ''}${def.power}</span>` : '';
+      h += `<div class="card ${locked || maxed ? 'locked' : ''} ${afford ? '' : 'poor'} ${this.buildType === def.id ? 'sel' : ''}" data-b="${def.id}" title="${esc(def.desc)}">
+        <img src="${this.iconFor(def)}"><div class="nm">${def.name}${count ? ` <span class="cnt">×${count}</span>` : ''}</div>
+        <div class="cs">${this.costHtml(def.cost, mult)} ${pw}</div>
+        ${locked ? `<div class="lk">🔒 Keep Lv${def.unlock}</div>` : maxed ? '<div class="lk">Max reached</div>' : ''}
+        <div class="ds">${esc(def.desc)}</div></div>`;
+    }
+    h += '</div><div class="note small">Click a building, then click on the map to place it. Right-click / Esc cancels. Hold Shift to place several. Walls & gates can be dragged.</div>';
+    return h;
+  }
+  bindBuild(body: HTMLElement) {
+    body.querySelectorAll<HTMLElement>('[data-cat]').forEach(b => b.onclick = () => { this.buildCat = b.dataset.cat!; this.renderPanel(); });
+    body.querySelectorAll<HTMLElement>('[data-b]').forEach(b => b.onclick = () => {
+      if (b.classList.contains('locked')) { audio.play('error'); return; }
+      this.buildType = b.dataset.b!;
+      audio.play('click');
+      this.close();
+    });
+  }
+
+  shopHtml(): string {
+    const me = this.st.me!;
+    const tabs = [['weapons', '⚔️ Weapons'], ['armor', '🛡️ Armor'], ['abilities', '✨ Abilities'], ['supplies', '🧪 Supplies'], ['trade', '⚖️ Trade'], ['bounty', '🎯 Bounties']];
+    let h = `<div class="tabs">${tabs.map(([c, n]) => `<button class="tab ${this.shopTab === c ? 'on' : ''}" data-tab="${c}">${n}</button>`).join('')}</div>`;
+    h += '<div class="note small">You can shop in the Royal Town or inside your own territory.</div>';
+    if (this.shopTab === 'weapons') {
+      h += '<div class="list">';
+      for (const w of WEAPONS) {
+        const owned = me.weapons.includes(w.id);
+        const lock = me.lvl < w.level;
+        h += `<div class="row ${owned ? 'owned' : ''}"><div class="big">${weaponIcon(w.id)}</div><div class="info"><b>${w.name}</b> <span class="sub">${w.kind} · ${w.dmg} dmg · ${(1 / w.rate).toFixed(1)}/s${w.splash ? ' · splash' : ''}${w.bld !== 1 ? ` · ×${w.bld} vs buildings` : ''}</span><div class="ds">${w.desc}</div></div>
+          <div class="act">${owned ? (me.weapon === w.id ? '<span class="eq">Equipped</span>' : `<button data-wield="${w.id}">Wield</button>`) : lock ? `<span class="lk">🔒 Lv${w.level}</span>` : `<button data-buy="weapon:${w.id}">${this.costHtml(w.cost)}</button>`}</div></div>`;
+      }
+      h += '</div>';
+    } else if (this.shopTab === 'armor') {
+      const cur = ARMORS.indexOf(ARMOR_BY_ID[me.armor]);
+      h += '<div class="list">';
+      ARMORS.forEach((a, i) => {
+        if (a.id === 'none') return;
+        const lock = me.lvl < a.level;
+        h += `<div class="row ${i <= cur ? 'owned' : ''}"><div class="big" style="color:${a.color}">🛡️</div><div class="info"><b>${a.name}</b> <span class="sub">+${a.hp} HP · ${Math.round(a.dr * 100)}% damage reduction${a.speed ? ` · ${Math.round(a.speed * 100)}% speed` : ''}</span></div>
+          <div class="act">${i === cur ? '<span class="eq">Worn</span>' : i < cur ? '' : lock ? `<span class="lk">🔒 Lv${a.level}</span>` : `<button data-buy="armor:${a.id}">${this.costHtml(a.cost)}</button>`}</div></div>`;
+      });
+      h += '</div>';
+    } else if (this.shopTab === 'abilities') {
+      h += '<div class="note small">Abilities are cast with Q / E / R / F at your cursor. Learn them here and assign them to slots.</div><div class="list">';
+      for (const a of ABILITIES) {
+        const owned = me.abilities.includes(a.id);
+        const lock = me.lvl < a.level;
+        const slot = me.slots.indexOf(a.id);
+        h += `<div class="row ${owned ? 'owned' : ''}"><div class="big">${a.icon}</div><div class="info"><b>${a.name}</b> <span class="sub">cooldown ${a.cd}s${a.useCost ? ` · each use ${costString(a.useCost)}` : ''}</span><div class="ds">${a.desc}</div></div>
+          <div class="act">${owned ? ['Q', 'E', 'R', 'F'].map((k, i) => `<button class="slotbtn ${slot === i ? 'on' : ''}" data-equip="${i}:${a.id}">${k}</button>`).join('') : lock ? `<span class="lk">🔒 Lv${a.level}</span>` : `<button data-buy="ability:${a.id}">${this.costHtml(a.cost)}</button>`}</div></div>`;
+      }
+      h += '</div>';
+    } else if (this.shopTab === 'supplies') {
+      h += '<div class="list">';
+      for (const k of ['potion', 'bomb'] as const) {
+        const c = CONSUMABLES[k];
+        const have = k === 'potion' ? me.potions : me.bombs;
+        h += `<div class="row"><div class="big">${k === 'potion' ? '🧪' : '💣'}</div><div class="info"><b>${c.name}</b> <span class="sub">carry ${have}/${c.max} · key ${c.key}</span><div class="ds">${k === 'potion' ? `Restores ${CONSUMABLES.potion.heal} health.` : `Throw at the cursor: ${CONSUMABLES.bomb.dmg} damage in an area, ×${CONSUMABLES.bomb.bld} vs buildings.`}</div></div>
+          <div class="act"><button data-buy="${k}:1">${this.costHtml(c.cost)}</button><button data-buy="${k}:5">×5</button></div></div>`;
+      }
+      h += '</div>';
+    } else if (this.shopTab === 'trade') {
+      const hasMarket = (me.counts.market || 0) > 0;
+      const base: Record<string, number> = { wood: 1, stone: 1.5, food: 1, iron: 3, crystal: 8 };
+      h += `<div class="note small">${hasMarket ? 'Your Market gets you better prices.' : 'Build a Market for much better prices.'}</div><div class="list">`;
+      for (const k of ['wood', 'stone', 'food', 'iron', 'crystal']) {
+        const sell = base[k] * (hasMarket ? 0.8 : 0.55), buy = base[k] * (hasMarket ? 1.25 : 1.6);
+        h += `<div class="row"><div class="big">${RES_INFO[k as keyof typeof RES_INFO].icon}</div><div class="info"><b>${RES_INFO[k as keyof typeof RES_INFO].name}</b> <span class="sub">you have ${fmt(me.res[k])} · sell ${sell.toFixed(2)}🪙 · buy ${buy.toFixed(2)}🪙</span></div>
+          <div class="act">${[10, 100].map(n => `<button data-trade="sell:${k}:${n}">Sell ${n}</button>`).join('')}${[10, 100].map(n => `<button data-trade="buy:${k}:${n}">Buy ${n}</button>`).join('')}</div></div>`;
+      }
+      h += '</div>';
+    } else if (this.shopTab === 'bounty') {
+      h += `<div class="note">Put a price on someone's head. Whoever kills them collects it. The three richest lords always carry a <b>royal bounty</b> paid by the Crown.</div>
+        <div class="form"><input id="bname" placeholder="Player name" maxlength="16"><input id="bamt" type="number" min="50" step="50" value="200"><button id="bgo">Place bounty</button></div>
+        <div class="note small">Gift resources: <code>/give name resource amount</code> in chat.</div>`;
+    }
+    return h;
+  }
+  bindShop(body: HTMLElement) {
+    body.querySelectorAll<HTMLElement>('[data-tab]').forEach(b => b.onclick = () => { this.shopTab = b.dataset.tab!; this.renderPanel(); });
+    body.querySelectorAll<HTMLElement>('[data-buy]').forEach(b => b.onclick = () => {
+      const [kind, id] = b.dataset.buy!.split(':');
+      if (kind === 'potion' || kind === 'bomb') conn.send({ t: 'buy', kind, n: Number(id) });
+      else conn.send({ t: 'buy', kind, id });
+      audio.play('coin');
+      this.dirty();
+    });
+    body.querySelectorAll<HTMLElement>('[data-wield]').forEach(b => b.onclick = () => { conn.send({ t: 'weapon', id: b.dataset.wield }); this.dirty(); });
+    body.querySelectorAll<HTMLElement>('[data-equip]').forEach(b => b.onclick = () => {
+      const [slot, id] = b.dataset.equip!.split(':');
+      conn.send({ t: 'equip', slot: Number(slot), id });
+      this.dirty();
+    });
+    body.querySelectorAll<HTMLElement>('[data-trade]').forEach(b => b.onclick = () => {
+      const [dir, res, n] = b.dataset.trade!.split(':');
+      conn.send({ t: 'trade', dir, res, amount: Number(n) });
+      audio.play('coin');
+    });
+    const bg = body.querySelector<HTMLElement>('#bgo');
+    if (bg) bg.onclick = () => {
+      conn.send({ t: 'bounty', name: ($<HTMLInputElement>('bname')).value, amount: Number(($<HTMLInputElement>('bamt')).value) });
+    };
+    body.querySelectorAll('input').forEach(i => i.addEventListener('keydown', e => e.stopPropagation()));
+  }
+
+  clanHtml(): string {
+    const me = this.st.me!;
+    let h = '';
+    if (!me.clan) {
+      h += `<div class="note">Clans have up to <b>${MAX_CLAN}</b> members. Clanmates can't hurt each other, share minimap vision, walk through each other's gates and can build in each other's territory.<br><br>Leaving a clan is <b>betrayal</b>: you are marked as a traitor for 10 minutes and take +25% damage.</div>`;
+      if (me.invites.length) {
+        h += '<h3>Invitations</h3><div class="list">' + me.invites.map(i => `<div class="row"><div class="info"><b>[${esc(i.tag)}]</b> ${esc(i.name)}</div><div class="act"><button data-accept="${esc(i.tag)}">Join</button><button data-decline="${esc(i.tag)}">Decline</button></div></div>`).join('') + '</div>';
+      }
+      h += `<h3>Found a clan (${CLAN_COST} 🪙)</h3><div class="form"><input id="ctag" placeholder="TAG" maxlength="5" style="width:70px"><input id="cname" placeholder="Clan name" maxlength="24"><button id="cgo">Found</button></div>`;
+    } else {
+      const c = me.clan;
+      const lead = c.leader === this.st.myId;
+      h += `<h2>[${esc(c.tag)}] ${esc(c.name)}</h2><div class="list">`;
+      for (const m of c.members) {
+        h += `<div class="row"><div class="info"><span class="dot ${m.online ? 'on' : ''}"></span><b>${esc(m.name)}</b> ${m.id === c.leader ? '👑' : ''} <span class="sub">Lv${m.level} · worth ${fmt(m.nw)}</span></div>
+          <div class="act">${lead && m.id !== this.st.myId ? `<button data-kick="${esc(m.name)}">Kick</button>` : ''}</div></div>`;
+      }
+      h += `</div>${c.members.length < MAX_CLAN ? `<div class="form"><input id="iname" placeholder="Invite player by name" maxlength="16"><button id="igo">Invite</button></div>` : '<div class="note small">Your clan is full.</div>'}
+        <div class="note small">Clan chat: press Enter, then Tab to switch to Clan.</div>
+        <button id="cleave" class="danger">${c.members.length > 1 ? '🗡️ Betray & leave clan' : 'Disband clan'}</button>`;
+    }
+    return h;
+  }
+  bindClan(body: HTMLElement) {
+    body.querySelectorAll('input').forEach(i => i.addEventListener('keydown', e => e.stopPropagation()));
+    const q = (s: string) => body.querySelector<HTMLElement>(s);
+    const cg = q('#cgo'); if (cg) cg.onclick = () => conn.send({ t: 'clan', op: 'create', tag: ($<HTMLInputElement>('ctag')).value, name: ($<HTMLInputElement>('cname')).value });
+    const ig = q('#igo'); if (ig) ig.onclick = () => { conn.send({ t: 'clan', op: 'invite', name: ($<HTMLInputElement>('iname')).value }); this.toast('Invitation sent', 'info'); };
+    const cl = q('#cleave'); if (cl) cl.onclick = () => { if (confirm('Leave your clan? If others remain, you will be marked a TRAITOR for 10 minutes.')) conn.send({ t: 'clan', op: 'leave' }); };
+    body.querySelectorAll<HTMLElement>('[data-accept]').forEach(b => b.onclick = () => conn.send({ t: 'clan', op: 'accept', tag: b.dataset.accept }));
+    body.querySelectorAll<HTMLElement>('[data-decline]').forEach(b => b.onclick = () => conn.send({ t: 'clan', op: 'decline', tag: b.dataset.decline }));
+    body.querySelectorAll<HTMLElement>('[data-kick]').forEach(b => b.onclick = () => conn.send({ t: 'clan', op: 'kick', name: b.dataset.kick }));
+  }
+
+  ranksHtml(): string {
+    const st = this.st, lb = st.lb, me = st.me!;
+    if (!lb) return '';
+    let h = `<div class="note">Your rank: <b>#${me.rank}</b> · net worth <b>${fmt(me.nw)}</b> · ${me.kills} kills / ${me.deaths} deaths${me.titles.length ? ` · titles: ${me.titles.map(esc).join(', ')}` : ''}</div>`;
+    if (lb.revolt) h += `<div class="note bad">🔥 Peasant Revolt against <b>${esc(lb.revolt.name)}</b> — ${mmss(lb.revolt.left)} remaining.</div>`;
+    h += '<table class="ranks"><tr><th>#</th><th>Lord</th><th>Lv</th><th>Worth</th><th>Kills</th><th>Bounty</th></tr>';
+    lb.top.forEach((e, i) => {
+      h += `<tr class="${e.id === st.myId ? 'me' : ''}"><td>${i === 0 ? '👑' : i + 1}</td><td><span class="dot ${e.online ? 'on' : ''}"></span><span style="color:${esc(e.color)}">■</span> ${e.clan ? `[${esc(e.clan)}] ` : ''}${esc(e.name)}</td><td>${e.level}</td><td>${fmt(e.nw)}</td><td>${e.kills}</td><td>${e.bounty ? '🎯' + fmt(e.bounty) : ''}</td></tr>`;
+    });
+    h += '</table>';
+    h += `<div class="note small">Keeping the powerful in check: the richest lord wears the <b>Crown of Envy</b> (visible to all on the map) and the top three carry royal bounties. Poorer attackers deal up to <b>2.2×</b> damage to richer targets (Underdog Fury). Upkeep grows faster than your empire, and income shrinks as wealth grows. If one lord becomes 2.5× richer than the next, a <b>Peasant Revolt</b> erupts.</div>`;
+    return h;
+  }
+
+  buildingHtml(b: CBuilding): string {
+    const st = this.st, me = st.me!;
+    const mine = b.owner === st.myId;
+    const info = st.infos.get(b.owner);
+    let h = `<div class="bhead"><img src="${this.iconFor(b.def)}"><div><div class="ds">${esc(b.def.desc)}</div>
+      <div>Owner: <b style="color:${esc(info?.color || '#fff')}">${esc(info?.name || '?')}</b>${info?.clan ? ` [${esc(info.clan)}]` : ''}</div>
+      <div>Health: <b>${b.hp}%</b></div></div></div>`;
+    const lm = levelMult(b.level);
+    const stats: string[] = [];
+    if (b.def.prod) {
+      const y = this.yieldFor(b.def, b.tx, b.ty);
+      for (const k of RES) if (b.def.prod[k]) stats.push(`${RES_INFO[k].icon} +${(b.def.prod[k]! * lm * y).toFixed(2)}/s`);
+    }
+    if (b.def.power > 0) stats.push(`⚡ +${Math.round(b.def.power * lm)} power`);
+    else if (b.def.power < 0) stats.push(`⚡ uses ${Math.round(-b.def.power * (1 + 0.25 * (b.level - 1)))}`);
+    if (b.def.turret) stats.push(`🎯 ${Math.round(b.def.turret.dmg * lm)} dmg, range ${Math.round(b.def.turret.range * (1 + 0.04 * (b.level - 1)))}`);
+    if (b.def.storage) stats.push(`📦 +${fmt((b.def.storage.gold || 0) * lm)} gold storage`);
+    if (b.type === 'keep') stats.push(`🗺️ territory radius ${keepRadius(b.level)} tiles`);
+    if (b.type === 'barracks') stats.push(`🪖 up to ${1 + b.level} footmen`);
+    if (stats.length) h += `<div class="stats">${stats.join(' · ')}</div>`;
+    if (mine) {
+      if (b.level < MAX_BUILDING_LEVEL && !((b.type === 'wall' || b.type === 'gate') && b.level >= 3)) {
+        const cost = upgradeCost(b.def, b.level + 1);
+        const mult = b.type === 'keep' ? 1 : 1 - CLASS_BY_ID[me.cls].buildCost;
+        const needKeep = b.type !== 'keep' && b.level + 1 > (me.keep?.level || 0);
+        h += `<h3>Upgrade to level ${b.level + 1}</h3><div class="note small">+50% output, +35% health${b.type === 'keep' ? ', bigger territory, unlocks new buildings' : ''}</div>
+          ${needKeep ? `<div class="lk">🔒 Requires Keep level ${b.level + 1}</div>` : `<button id="bup">${this.costHtml(cost, mult)}</button>`}`;
+      }
+      if (b.hp < 100) {
+        const base = b.type === 'keep' ? { gold: 400, stone: 300, wood: 100 } : b.def.cost;
+        h += `<h3>Repair</h3><button id="brep">${this.costHtml(scaleCost(base, (1 - b.hp / 100) * 0.35 * lm))}</button>`;
+      }
+      h += `<h3>&nbsp;</h3><button id="bdem" class="danger">${b.type === 'keep' ? '⚠️ Abandon Keep (destroys everything)' : 'Demolish (30% refund)'}</button>`;
+    } else if (!st.friendly(b.owner, st.myId)) {
+      h += `<div class="note">Attack it to destroy it — you'll plunder <b>20%</b> of its value. Abilities like 🔧 Sabotage and ⚡ Blackout target buildings under your cursor.${b.type === 'keep' ? '<br><b>Destroying a Keep collapses its owner\'s entire empire!</b>' : ''}</div>`;
+    }
+    return h;
+  }
+  bindBuilding(body: HTMLElement, b: CBuilding) {
+    const q = (s: string) => body.querySelector<HTMLElement>(s);
+    const up = q('#bup'); if (up) up.onclick = () => { conn.send({ t: 'upgrade', id: b.id }); audio.play('build'); this.dirty(); };
+    const rp = q('#brep'); if (rp) rp.onclick = () => { conn.send({ t: 'repair', id: b.id }); this.dirty(); };
+    const dm = q('#bdem'); if (dm) dm.onclick = () => {
+      if (confirm(b.type === 'keep' ? 'Abandon your Keep? ALL your buildings will collapse.' : `Demolish this ${b.def.name}?`)) { conn.send({ t: 'demolish', id: b.id }); this.close(); }
+    };
+  }
+
+  yieldFor(def: BuildingDef, tx: number, ty: number): number {
+    if (!def.rule || def.rule === 'farm') return 1;
+    const terr = this.st.terrain;
+    if (def.rule === 'wind') {
+      for (let y = 0; y < def.h; y++) for (let x = 0; x < def.w; x++) if (terr.tile(tx + x, ty + y) === T.HILLS) return 1.5;
+      return 1;
+    }
+    return Math.min(def.ruleCap || 99, terr.countAround(tx, ty, def.w, def.h, def.ruleRadius || 2, raw => ruleMatches(def.rule!, raw)));
+  }
+
+  /** Client-side placement check for the ghost preview (server re-validates). */
+  checkPlacement(def: BuildingDef, tx: number, ty: number): { ok: boolean; msg: string; info: string } {
+    const st = this.st, me = st.me!;
+    const fail = (msg: string) => ({ ok: false, msg, info: '' });
+    if (def.id === 'keep' && me.keep) return fail('You already have a Keep');
+    if (def.id !== 'keep' && !me.keep) return fail('Build your Keep first');
+    if (def.id !== 'keep' && def.unlock > (me.keep?.level || 0)) return fail(`Requires Keep level ${def.unlock}`);
+    for (let y = 0; y < def.h; y++) for (let x = 0; x < def.w; x++) {
+      const X = tx + x, Y = ty + y;
+      if (!st.terrain.buildable(X, Y)) return fail(Math.hypot(X + 0.5, Y + 0.5) < SAFE_RADIUS_TILES + 2 ? 'Not in the Royal Town' : `Can't build on ${TILE_INFO[st.terrain.tile(X, Y)].name}`);
+      if (st.occ.has(st.tkey(X, Y))) return fail('Occupied');
+      if (def.id === 'farm') { const t = st.terrain.tile(X, Y); if (t !== T.GRASS && t !== T.PLAINS) return fail('Farms need grassland'); }
+      if (def.id !== 'keep' && st.mini) {
+        let mineOk = false, hostile = false;
+        for (const [kx, ky, r, owner] of st.mini.keeps) {
+          const d = Math.hypot(X + 0.5 - kx / TILE, Y + 0.5 - ky / TILE);
+          if (d > r) continue;
+          if (st.friendly(owner, st.myId)) mineOk = true; else hostile = true;
+        }
+        if (hostile) return fail('Enemy territory');
+        if (!mineOk) return fail('Outside your territory');
+      }
+    }
+    if (def.id === 'keep' && st.mini) {
+      const cx = tx + 1.5, cy = ty + 1.5;
+      for (const [kx, ky, r] of st.mini.keeps) if (Math.hypot(cx - kx / TILE, cy - ky / TILE) < keepRadius(1) + r) return fail('Too close to another domain');
+    }
+    let info = '';
+    if (def.rule && def.rule !== 'farm') {
+      const y = this.yieldFor(def, tx, ty);
+      if (def.ruleMin && y < def.ruleMin) return fail(`Needs ${def.ruleMin}+ ${def.rule} nearby (found ${y})`);
+      if (def.prod) info = RES.filter(k => def.prod![k]).map(k => `${RES_INFO[k].icon} +${(def.prod![k]! * y).toFixed(1)}/s`).join(' ');
+      if (def.rule === 'water') info = `⚡ +${def.power + y}`;
+      if (def.rule === 'wind') info = `⚡ +${Math.round(def.power * y)}${y > 1 ? ' (hill bonus!)' : ''}`;
+    } else if (def.prod) info = RES.filter(k => def.prod![k]).map(k => `${RES_INFO[k].icon} +${def.prod![k]!.toFixed(1)}/s`).join(' ');
+    else if (def.power > 0) info = `⚡ +${def.power}`;
+    else if (def.turret) info = `🎯 range ${def.turret.range}`;
+    else info = def.name;
+    if (!canAfford(me.res as Res, def.cost, 1 - CLASS_BY_ID[me.cls].buildCost)) return { ok: false, msg: 'Not enough resources', info };
+    return { ok: true, msg: '', info };
+  }
+}
+
+export function weaponIcon(id: string): string {
+  return ({ sword: '🗡️', wand: '🪄', bow: '🏹', axe: '🪓', crossbow: '🎯', firestaff: '🔥', warhammer: '🔨' } as Record<string, string>)[id] || '⚔️';
+}
+
+function helpHtml(): string {
+  return `<div class="help">
+  <h3>Controls</h3>
+  <table>
+  <tr><td><b>WASD</b></td><td>Move</td></tr>
+  <tr><td><b>Mouse / Left click</b></td><td>Aim / attack (hold)</td></tr>
+  <tr><td><b>1-7</b></td><td>Switch weapon</td></tr>
+  <tr><td><b>Q E R F</b></td><td>Abilities (cast at cursor)</td></tr>
+  <tr><td><b>Z / X</b></td><td>Drink potion / throw fire bomb</td></tr>
+  <tr><td><b>B</b></td><td>Build menu</td></tr>
+  <tr><td><b>Right click</b></td><td>Inspect a building</td></tr>
+  <tr><td><b>V</b></td><td>Shop, trade &amp; bounties</td></tr>
+  <tr><td><b>C</b></td><td>Clan</td></tr>
+  <tr><td><b>Tab</b> / <b>M</b></td><td>Rankings / world map</td></tr>
+  <tr><td><b>Enter</b></td><td>Chat (Tab switches All/Clan)</td></tr>
+  <tr><td><b>Mouse wheel</b></td><td>Zoom</td></tr>
+  </table>
+  <h3>The Realm</h3>
+  <p>You earn a steady trickle of gold while in the realm. Found a <b>Keep</b> outside the Royal Town — it claims land around it. Inside your territory, build an economy: farms, lumber mills near forests, quarries near hills, mines on ore veins. Most buildings need <b>⚡ power</b> from windmills, watermills or mana shrines — knock out an enemy's power and their whole empire slows down.</p>
+  <p>Everything you own sits in a persistent world that runs 24/7, even while you're offline. Defend it with towers, walls, footmen and allies.</p>
+  <h3>Death &amp; Plunder</h3>
+  <p>When a player kills you, they take <b>20%</b> of everything you hold plus 20% of the value of your empire — and <b>all your buildings burn</b>. Destroying a Keep also collapses its entire empire. New and respawned players get a 5-minute shield that breaks if they attack.</p>
+  <h3>Keeping the Powerful in Check</h3>
+  <ul>
+  <li><b>Crown of Envy</b> — the richest lord is visible to everyone on the map.</li>
+  <li><b>Royal Bounties</b> — the top 3 always have gold on their heads (5% / 3% / 2% of their worth).</li>
+  <li><b>Underdog Fury</b> — attacking someone richer than you deals up to <b>2.2×</b> damage.</li>
+  <li><b>Peasant Revolt</b> — if one lord is 2.5× richer than the next, everyone deals +50% damage to them for 10 minutes, their income drops and their whole empire is revealed.</li>
+  <li><b>Progressive upkeep</b> and <b>diminishing income</b> make huge empires costly.</li>
+  <li><b>Kingslayer</b> — slay the crowned lord for a title and crystal.</li>
+  </ul>
+  <h3>Clans</h3>
+  <p>Up to 5 members. Betrayal is allowed — but leaving marks you as a traitor for 10 minutes.</p>
+  </div>`;
+}
+
+export function classCardsHtml(selected: string): string {
+  return CLASSES.map(c => `<div class="ccard ${c.id === selected ? 'sel' : ''}" data-cls="${c.id}"><div class="ci">${c.icon}</div><b>${c.name}</b><div class="cd">${c.desc}</div></div>`).join('');
+}
+export function colorSwatchesHtml(selected: string): string {
+  return PLAYER_COLORS.slice(0, 16).map(c => `<div class="sw ${c === selected ? 'sel' : ''}" data-col="${c}" style="background:${c}"></div>`).join('');
+}
+export { MONSTERS, hpMult };

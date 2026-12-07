@@ -1,0 +1,463 @@
+import {
+  DT, PLAYER_RADIUS, RESPAWN_TIME, SPAWN_SHIELD, KILL_LOOT, TILE, keysToVector,
+} from '../shared/constants';
+import {
+  WEAPON_BY_ID, ARMOR_BY_ID, CLASS_BY_ID, PROJ_TYPES, ProjType, RES, emptyRes, MONSTERS, CONSUMABLES,
+} from '../shared/defs';
+import { moveCircle, angleDiff, distToRect } from '../shared/physics';
+import { TILE_INFO, T } from '../shared/terrain';
+import { E, BOOM } from '../shared/protocol';
+import type { World } from './world';
+import type { Player, Monster, Footman, Building, Source, Projectile, Account } from './types';
+import { destroyBuilding, wipeEmpire } from './buildings';
+
+// ------------------------------------------------------------------ multipliers
+export function pvpMult(w: World, attacker: number, victim: number): number {
+  if (!attacker || !victim || attacker === victim) return 1;
+  const A = w.accounts.get(attacker), V = w.accounts.get(victim);
+  if (!A || !V) return 1;
+  let m = 1;
+  // Underdog Fury: the poorer you are relative to your target, the harder you hit.
+  const an = Math.max(500, A.rt.nw), vn = Math.max(500, V.rt.nw);
+  if (vn > an) m *= Math.min(2.2, 1 + 0.35 * Math.log2(vn / an));
+  // Peasant Revolt: the whole realm hits the tyrant harder.
+  if (w.revolt && w.revolt.target === victim) m *= 1.5;
+  return m;
+}
+
+export function attackMult(w: World, p: Player, kind: 'melee' | 'ranged' | 'ability'): number {
+  const c = CLASS_BY_ID[p.acc.cls];
+  let m = 1 + 0.01 * (p.acc.level - 1);
+  if (kind === 'melee') m += c.melee + p.acc.rt.smith * 0.08;
+  else if (kind === 'ranged') m += c.ranged + p.acc.rt.smith * 0.08;
+  else m += c.ability;
+  if (p.warcryUntil > w.time) m *= 1.15;
+  return m;
+}
+
+function breakShield(w: World, src: Source) {
+  if (src.kind !== 'p') return;
+  const a = w.players.get(src.acc);
+  if (!a) return;
+  if (a.shieldUntil > w.time) {
+    a.shieldUntil = 0;
+    w.toast(a.id, '🛡️ Your protection shield is gone because you attacked.', 'bad');
+  }
+  a.cloakUntil = 0;
+  a.lastCombat = w.time;
+}
+
+// ------------------------------------------------------------------ damage
+export function hurtPlayer(w: World, v: Player, amount: number, src: Source): number {
+  if (!v.alive || amount <= 0) return 0;
+  if (w.isSafe(v.x, v.y)) return 0;
+  if (v.shieldUntil > w.time) return 0;
+  if (src.acc && w.friendly(src.acc, v.id)) return 0;
+  let dmg = amount * pvpMult(w, src.acc, v.id);
+  const armor = ARMOR_BY_ID[v.acc.armor];
+  let dr = armor.dr + (armor.id !== 'none' ? Math.min(0.15, v.acc.rt.smith * 0.05) : 0);
+  if (v.ironUntil > w.time) dr = 1 - (1 - dr) * 0.45;
+  dmg *= 1 - dr;
+  if (v.acc.traitorUntil > w.time && src.acc) dmg *= 1.25;
+  v.hp -= dmg;
+  v.lastCombat = w.time;
+  if (src.acc) { v.lastHitBy = src.acc; v.lastHitTime = w.time; }
+  if (v.recallAt) { v.recallAt = 0; w.toast(v.id, 'Recall interrupted!', 'bad'); }
+  if (src.acc && src.kind === 'p') breakShield(w, src);
+  w.ev(v.x, v.y - 24, [E.HIT, Math.round(dmg), 0, v.id]);
+  if (v.hp <= 0) killPlayer(w, v, src);
+  return dmg;
+}
+
+export function hurtMonster(w: World, m: Monster, amount: number, src: Source): number {
+  if (m.hp <= 0) return 0;
+  m.hp -= amount;
+  w.ev(m.x, m.y - 20, [E.HIT, Math.round(amount), 1, m.id]);
+  if (src.kind === 'p' && w.players.has(src.acc)) {
+    m.targetKind = 'p'; m.target = src.acc;
+    const a = w.players.get(src.acc)!;
+    a.lastCombat = w.time;
+    a.cloakUntil = 0;
+  }
+  if (m.hp <= 0) killMonster(w, m, src);
+  return amount;
+}
+
+export function hurtFootman(w: World, f: Footman, amount: number, src: Source): number {
+  if (f.hp <= 0) return 0;
+  if (src.acc && w.friendly(src.acc, f.owner)) return 0;
+  const dmg = amount * pvpMult(w, src.acc, f.owner);
+  f.hp -= dmg;
+  w.ev(f.x, f.y - 20, [E.HIT, Math.round(dmg), 1, f.id]);
+  if (src.kind === 'p') { f.targetKind = 'p'; f.target = src.acc; breakShield(w, src); }
+  if (f.hp <= 0) {
+    w.footmen.delete(f.id);
+    w.ev(f.x, f.y, [E.DIE, 2, f.id]);
+    const killer = w.accounts.get(src.acc);
+    if (killer && src.acc !== f.owner) w.addXp(killer, 15);
+  }
+  return dmg;
+}
+
+export function hurtBuilding(w: World, b: Building, amount: number, src: Source): number {
+  if (b.hp <= 0 || b.collapseAt) return 0;
+  if (src.acc && w.friendly(src.acc, b.owner)) return 0;
+  if (src.kind === 'm') return 0;
+  const dmg = amount * pvpMult(w, src.acc, b.owner);
+  b.hp -= dmg;
+  b.lastHit = w.time;
+  const [cx, cy] = w.bcenter(b);
+  w.ev(cx, cy - 10, [E.HIT, Math.round(dmg), 2, b.id]);
+  if (src.kind === 'p') {
+    breakShield(w, src);
+    const att = w.players.get(src.acc);
+    const owner = w.accounts.get(b.owner);
+    if (att && owner && att.pillageUntil > w.time) {
+      const steal = Math.min(owner.res.gold, Math.round(dmg * 0.6));
+      if (steal > 0) {
+        owner.res.gold -= steal; att.acc.res.gold += steal;
+        w.ev(att.x, att.y - 30, [E.COIN, steal]);
+      }
+    }
+  }
+  const owner = w.accounts.get(b.owner);
+  if (owner && w.time - owner.rt.lastAlert > 12) {
+    owner.rt.lastAlert = w.time;
+    const who = w.accounts.get(src.acc)?.name || 'Someone';
+    w.toast(owner.id, `⚠️ ${who} is attacking your ${b.def.name}!`, 'bad');
+    w.sendTo(owner.id, { t: 'alert', x: cx, y: cy });
+  }
+  if (b.hp <= 0) destroyBuilding(w, b, src);
+  return dmg;
+}
+
+// ------------------------------------------------------------------ deaths
+function lootTo(w: World, acc: Account | undefined, loot: Partial<Record<string, number>>, mult: number, x: number, y: number) {
+  if (!acc) return;
+  let gold = 0;
+  for (const k of RES) {
+    const v = Math.round((loot[k] || 0) * mult);
+    if (v > 0) { acc.res[k] += v; if (k === 'gold') gold = v; }
+  }
+  if (gold) w.ev(x, y - 30, [E.COIN, gold]);
+}
+
+export function killMonster(w: World, m: Monster, src: Source) {
+  w.monsters.delete(m.id);
+  w.ev(m.x, m.y, [E.DIE, 1, m.id, m.typeIdx]);
+  let accId = src.acc;
+  if (src.kind === 'f') { const f = w.footmen.get(src.id); if (f) accId = f.owner; }
+  const acc = w.accounts.get(accId);
+  if (acc) {
+    const incomeMult = 1 + CLASS_BY_ID[acc.cls].income;
+    lootTo(w, acc, m.def.loot, m.mult * incomeMult, m.x, m.y);
+    w.addXp(acc, m.def.xp * m.mult);
+  }
+}
+
+export function killPlayer(w: World, v: Player, src: Source) {
+  v.alive = false;
+  v.hp = 0;
+  v.respawnAt = w.time + RESPAWN_TIME;
+  v.recallAt = 0;
+  v.acc.deaths++;
+  w.ev(v.x, v.y, [E.DIE, 0, v.id]);
+  let killerId = src.acc;
+  if ((!killerId || killerId === v.id) && w.time - v.lastHitTime < 10) killerId = v.lastHitBy;
+  const K = killerId && killerId !== v.id ? w.accounts.get(killerId) : undefined;
+  if (K && !w.friendly(K.id, v.id)) {
+    const loot = emptyRes();
+    for (const k of RES) {
+      const amt = Math.floor(v.acc.res[k] * KILL_LOOT);
+      v.acc.res[k] -= amt; K.res[k] += amt; loot[k] = amt;
+    }
+    const bldGold = Math.floor(v.acc.rt.bldValue * KILL_LOOT);
+    const bounty = Math.floor(v.acc.bounty + v.acc.rt.royalBounty);
+    K.res.gold += bldGold + bounty;
+    v.acc.bounty = 0;
+    K.kills++;
+    w.addXp(K, 40 + v.acc.level * 12);
+    const totalGold = loot.gold + bldGold + bounty;
+    const kp = w.players.get(K.id);
+    if (kp) w.ev(kp.x, kp.y - 30, [E.COIN, totalGold]);
+    if (w.crownId === v.id && v.acc.rt.nw > 3000) {
+      if (!K.titles.includes('Kingslayer')) K.titles.push('Kingslayer');
+      K.res.crystal += 60;
+      K.rt.infoVer++;
+      w.system(`👑💀 ${K.name} has slain the crowned ${v.acc.name} and earned the title KINGSLAYER!`);
+    }
+    if (w.revolt && w.revolt.target === v.id) {
+      w.system(`🔥 The tyrant ${v.acc.name} has fallen to ${K.name}! The Peasant Revolt is victorious.`);
+      w.revolt = null;
+      w.revoltReadyAt = w.time + 1200;
+    }
+    const n = v.acc.rt.bids.size;
+    wipeEmpire(w, v.acc);
+    w.system(`⚔️ ${K.name} slew ${v.acc.name} and plundered ${totalGold} gold${bounty ? ` (incl. ${bounty} bounty)` : ''}${n ? `. ${n} buildings burn to the ground!` : '.'}`);
+    w.toast(v.id, `💀 Slain by ${K.name}. You lost 20% of your wealth${n ? ' and your empire has fallen' : ''}.`, 'bad');
+    w.toast(K.id, `🏆 You slew ${v.acc.name}! +${totalGold} gold and 20% of their goods.`, 'good');
+  } else {
+    const lost = Math.floor(v.acc.res.gold * 0.1);
+    v.acc.res.gold -= lost;
+    w.toast(v.id, `💀 You were slain${lost ? ` and dropped ${lost} gold` : ''}. Your empire is safe.`, 'bad');
+  }
+}
+
+export function respawn(w: World, p: Player) {
+  const [x, y] = w.townSpawnPoint();
+  p.x = x; p.y = y;
+  p.alive = true;
+  p.maxHp = w.maxHp(p.acc);
+  p.hp = p.maxHp;
+  p.shieldUntil = w.time + SPAWN_SHIELD;
+  p.hasteUntil = p.slowUntil = p.ironUntil = p.cloakUntil = p.warcryUntil = p.eagleUntil = p.pillageUntil = p.healUntil = 0;
+  p.recallAt = 0;
+  p.inputQ.length = 0;
+  w.ev(x, y, [E.TELEPORT]);
+}
+
+// ------------------------------------------------------------------ attacks
+export function spawnProjectile(w: World, x: number, y: number, angle: number, speed: number, range: number, type: ProjType,
+  dmg: number, src: Source, opts: Partial<Projectile> = {}): Projectile {
+  const pr: Projectile = {
+    id: w.id(), type, typeIdx: PROJ_TYPES.indexOf(type), x, y,
+    vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, life: range / speed, dmg, bld: 1, splash: 0, src,
+    lob: false, siege: false, hitMonsters: true, ...opts,
+  };
+  w.projectiles.set(pr.id, pr);
+  w.ev(x, y, [E.SHOOT, pr.typeIdx]);
+  return pr;
+}
+
+export function lob(w: World, x: number, y: number, tx: number, ty: number, speed: number, type: ProjType, dmg: number,
+  splash: number, src: Source, opts: Partial<Projectile> = {}) {
+  const d = Math.max(1, Math.hypot(tx - x, ty - y));
+  const a = Math.atan2(ty - y, tx - x);
+  return spawnProjectile(w, x, y, a, speed, d, type, dmg, src, { lob: true, splash, ...opts });
+}
+
+export function playerAttack(w: World, p: Player) {
+  const wd = WEAPON_BY_ID[p.acc.weapon] || WEAPON_BY_ID.sword;
+  if (w.isSafe(p.x, p.y)) return;
+  p.attackReady = w.time + wd.rate;
+  p.swingT = w.time;
+  p.cloakUntil = 0;
+  p.lastCombat = w.time;
+  const mult = attackMult(w, p, wd.kind);
+  const src: Source = { kind: 'p', acc: p.id, id: p.id, weapon: true };
+  if (wd.kind === 'melee') {
+    w.ev(p.x, p.y, [E.SWING, 0, p.id, Math.round(p.angle * 100), 0]);
+    meleeStrike(w, p.x, p.y, p.angle, wd.range, wd.arc || 1.6, wd.dmg * mult, wd.bld, src, p.id, true);
+  } else {
+    const ox = p.x + Math.cos(p.angle) * 18, oy = p.y + Math.sin(p.angle) * 18;
+    spawnProjectile(w, ox, oy, p.angle, wd.speed || 600, wd.range, wd.proj || 'arrow', wd.dmg * mult, src,
+      { splash: wd.splash || 0, bld: wd.bld });
+  }
+}
+
+/** Generic melee arc used by players, monsters and footmen. */
+export function meleeStrike(w: World, x: number, y: number, angle: number, range: number, arc: number, dmg: number,
+  bldMult: number, src: Source, selfId: number, hitBuildings: boolean, singleTarget = false) {
+  const half = arc / 2;
+  const inArc = (tx: number, ty: number, tr: number) => {
+    const d = Math.hypot(tx - x, ty - y);
+    if (d > range + tr) return false;
+    if (d < tr + 6) return true;
+    return Math.abs(angleDiff(Math.atan2(ty - y, tx - x), angle)) <= half;
+  };
+  let hits = 0;
+  if (src.kind !== 'm') {
+    for (const m of w.mHash.query(x, y, range + 30)) {
+      if (inArc(m.x, m.y, m.def.r)) { hurtMonster(w, m, dmg, src); hits++; if (singleTarget) return; }
+    }
+  }
+  for (const v of w.pHash.query(x, y, range + 20)) {
+    if (v.id === selfId || (src.acc && w.friendly(src.acc, v.id))) continue;
+    if (inArc(v.x, v.y, PLAYER_RADIUS)) { hurtPlayer(w, v, dmg, src); hits++; if (singleTarget) return; }
+  }
+  for (const f of w.fHash.query(x, y, range + 20)) {
+    if (f.id === selfId || (src.acc && w.friendly(src.acc, f.owner))) continue;
+    if (inArc(f.x, f.y, 13)) { hurtFootman(w, f, dmg, src); hits++; if (singleTarget) return; }
+  }
+  if (hitBuildings && src.kind !== 'm' && (!singleTarget || hits === 0)) {
+    let best: Building | null = null, bestD = Infinity;
+    for (const b of w.buildingsInRect(x - range, y - range, x + range, y + range)) {
+      if (src.acc && w.friendly(src.acc, b.owner)) continue;
+      const rx = b.tx * TILE, ry = b.ty * TILE, rw = b.def.w * TILE, rh = b.def.h * TILE;
+      const d = distToRect(x, y, rx, ry, rw, rh);
+      if (d > range) continue;
+      const cx = Math.max(rx, Math.min(x, rx + rw)), cy = Math.max(ry, Math.min(y, ry + rh));
+      if (d > 4 && Math.abs(angleDiff(Math.atan2(cy - y, cx - x), angle)) > half) continue;
+      if (d < bestD) { bestD = d; best = b; }
+    }
+    if (best) hurtBuilding(w, best, dmg * bldMult, src);
+  }
+}
+
+export function explode(w: World, x: number, y: number, r: number, dmg: number, bldMult: number, src: Source,
+  style: number, siege = false, slow = 0) {
+  w.ev(x, y, [E.BOOM, Math.round(r), style]);
+  if (!siege) {
+    const fall = (d: number) => 1 - 0.45 * Math.min(1, d / r);
+    for (const v of w.pHash.query(x, y, r + PLAYER_RADIUS)) {
+      if (src.acc && w.friendly(src.acc, v.id)) continue;
+      if (src.kind === 'x' && v.id === src.acc) continue;
+      hurtPlayer(w, v, dmg * fall(Math.hypot(v.x - x, v.y - y)), src);
+      if (slow && v.alive) v.slowUntil = w.time + slow;
+    }
+    if (src.kind !== 'm') {
+      for (const m of w.mHash.query(x, y, r + 20)) {
+        hurtMonster(w, m, dmg * fall(Math.hypot(m.x - x, m.y - y)), src);
+        if (slow) m.slowUntil = w.time + slow;
+      }
+    }
+    for (const f of w.fHash.query(x, y, r + 13)) {
+      if (src.acc && w.friendly(src.acc, f.owner)) continue;
+      hurtFootman(w, f, dmg * fall(Math.hypot(f.x - x, f.y - y)), src);
+      if (slow) f.slowUntil = w.time + slow;
+    }
+  }
+  if (bldMult > 0 && src.kind !== 'm') {
+    for (const b of w.buildingsInRect(x - r, y - r, x + r, y + r)) {
+      if (src.acc && w.friendly(src.acc, b.owner)) continue;
+      const d = distToRect(x, y, b.tx * TILE, b.ty * TILE, b.def.w * TILE, b.def.h * TILE);
+      if (d <= r) hurtBuilding(w, b, dmg * bldMult * (1 - 0.4 * d / r), src);
+    }
+  }
+}
+
+const BOOM_STYLE: Partial<Record<ProjType, number>> = {
+  fireball: BOOM.FIRE, cannon: BOOM.CANNON, boulder: BOOM.BOULDER, bomb: BOOM.BOMB, meteor: BOOM.METEOR, magic: BOOM.MAGIC,
+};
+
+function projectileImpact(w: World, pr: Projectile) {
+  if (pr.splash > 0) {
+    explode(w, pr.x, pr.y, pr.splash, pr.dmg, pr.bld, pr.src, BOOM_STYLE[pr.type] ?? BOOM.FIRE, pr.siege, pr.slow || 0);
+  }
+}
+
+export function updateProjectiles(w: World) {
+  for (const pr of w.projectiles.values()) {
+    const steps = 2;
+    let done = false;
+    for (let s = 0; s < steps && !done; s++) {
+      pr.x += pr.vx * DT / steps;
+      pr.y += pr.vy * DT / steps;
+      pr.life -= DT / steps;
+      if (pr.lob) {
+        if (pr.life <= 0) { projectileImpact(w, pr); done = true; }
+        continue;
+      }
+      // terrain: mountains stop missiles
+      const tt = w.terrain.tile(Math.floor(pr.x / TILE), Math.floor(pr.y / TILE));
+      if (tt === T.MOUNTAIN || tt === T.SNOW) { if (pr.splash) projectileImpact(w, pr); done = true; break; }
+      if (w.isSafe(pr.x, pr.y)) { done = true; break; }
+      // entities
+      let hit = false;
+      if (pr.src.kind !== 'm') {
+        for (const m of w.mHash.query(pr.x, pr.y, 40)) {
+          if (Math.hypot(m.x - pr.x, m.y - pr.y) < m.def.r + 5) {
+            if (pr.splash) projectileImpact(w, pr); else hurtMonster(w, m, pr.dmg, pr.src);
+            hit = true; break;
+          }
+        }
+      }
+      if (!hit) for (const v of w.pHash.query(pr.x, pr.y, 30)) {
+        if (v.id === pr.src.acc || (pr.src.acc && w.friendly(pr.src.acc, v.id))) continue;
+        if (v.shieldUntil > w.time) continue;
+        if (Math.hypot(v.x - pr.x, v.y - pr.y) < PLAYER_RADIUS + 5) {
+          if (pr.splash) projectileImpact(w, pr); else hurtPlayer(w, v, pr.dmg, pr.src);
+          hit = true; break;
+        }
+      }
+      if (!hit) for (const f of w.fHash.query(pr.x, pr.y, 30)) {
+        if (pr.src.acc && w.friendly(pr.src.acc, f.owner)) continue;
+        if (Math.hypot(f.x - pr.x, f.y - pr.y) < 18) {
+          if (pr.splash) projectileImpact(w, pr); else hurtFootman(w, f, pr.dmg, pr.src);
+          hit = true; break;
+        }
+      }
+      if (!hit && pr.src.kind !== 'm') {
+        const b = w.buildingAtTile(Math.floor(pr.x / TILE), Math.floor(pr.y / TILE));
+        if (b && !(pr.src.acc && w.friendly(pr.src.acc, b.owner)) && !(pr.src.kind === 'b' && pr.src.id === b.id)) {
+          if (pr.splash) projectileImpact(w, pr); else hurtBuilding(w, b, pr.dmg * pr.bld, pr.src);
+          hit = true;
+        }
+      }
+      if (hit) done = true;
+      else if (pr.life <= 0) { if (pr.splash) projectileImpact(w, pr); done = true; }
+    }
+    if (done) w.projectiles.delete(pr.id);
+  }
+}
+
+// ------------------------------------------------------------------ players
+export function updatePlayers(w: World) {
+  const t = w.time;
+  for (const p of w.players.values()) {
+    if (!p.conn && !p.bot && p.removeAt && t >= p.removeAt) { w.removePlayer(p); continue; }
+    if (!p.alive) {
+      p.inputQ.length = 0;
+      if (t >= p.respawnAt) respawn(w, p);
+      continue;
+    }
+    if (!p.bot) {
+      const inp = p.inputQ.shift();
+      if (p.inputQ.length > 6) p.inputQ.splice(0, p.inputQ.length - 3);
+      if (inp) {
+        [p.mx, p.my] = keysToVector(inp.k);
+        p.angle = inp.a;
+        p.firing = inp.f;
+        p.lastSeq = inp.s;
+      } else if (!p.conn) {
+        p.mx = p.my = 0; p.firing = false;
+      }
+    }
+    if (p.mx || p.my) {
+      const sp = w.speed(p) * DT;
+      [p.x, p.y] = moveCircle(p.x, p.y, PLAYER_RADIUS, p.mx * sp, p.my * sp, w.blockFor(p.id));
+      const lim = (w.R - 2) * TILE;
+      const d = Math.hypot(p.x, p.y);
+      if (d > lim) { p.x *= lim / d; p.y *= lim / d; }
+    }
+    if (p.healUntil > t) p.hp = Math.min(p.maxHp, p.hp + p.healRate * DT);
+    if (p.recallAt && t >= p.recallAt) {
+      p.recallAt = 0;
+      const keep = p.acc.rt.keep;
+      let x: number, y: number;
+      if (keep) { x = (keep.tx + 1.5) * TILE; y = (keep.ty + 3.8) * TILE; }
+      else [x, y] = w.townSpawnPoint();
+      w.ev(p.x, p.y, [E.TELEPORT]);
+      p.x = x; p.y = y;
+      w.ev(x, y, [E.TELEPORT]);
+    }
+    if (p.firing && t >= p.attackReady && !p.recallAt) playerAttack(w, p);
+    if (t - p.lastCombat > 8 && p.hp < p.maxHp) p.hp = Math.min(p.maxHp, p.hp + p.maxHp * 0.012 * DT);
+    if (w.isSafe(p.x, p.y) && p.hp < p.maxHp) p.hp = Math.min(p.maxHp, p.hp + p.maxHp * 0.05 * DT);
+  }
+}
+
+export function usePotion(w: World, p: Player) {
+  if (!p.alive || p.acc.potions <= 0 || p.hp >= p.maxHp) return;
+  if ((p.cds['potion'] || 0) > w.time) return;
+  p.acc.potions--;
+  p.cds['potion'] = w.time + 2;
+  p.healUntil = w.time + 1.5;
+  p.healRate = CONSUMABLES.potion.heal / 1.5;
+  w.ev(p.x, p.y, [E.HEALFX, p.id]);
+}
+
+export function throwBomb(w: World, p: Player, x: number, y: number) {
+  if (!p.alive || p.acc.bombs <= 0 || w.isSafe(p.x, p.y)) return;
+  if ((p.cds['bomb'] || 0) > w.time) return;
+  const d = Math.hypot(x - p.x, y - p.y), max = CONSUMABLES.bomb.range;
+  if (d > max) { x = p.x + (x - p.x) * max / d; y = p.y + (y - p.y) * max / d; }
+  p.acc.bombs--;
+  p.cds['bomb'] = w.time + 1.5;
+  p.cloakUntil = 0;
+  lob(w, p.x, p.y, x, y, 520, 'bomb', CONSUMABLES.bomb.dmg * attackMult(w, p, 'ability'), CONSUMABLES.bomb.r,
+    { kind: 'p', acc: p.id, id: p.id }, { bld: CONSUMABLES.bomb.bld });
+}
+
+export function monsterIdxName(i: number) { return MONSTERS[i]?.name; }
+export { TILE_INFO };
