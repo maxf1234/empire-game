@@ -6,12 +6,13 @@ import { PLAYER_COLORS } from '../shared/defs';
 /** Login / sign-up / verification / password-reset screens. */
 
 const $ = <T extends HTMLElement = HTMLInputElement>(id: string) => document.getElementById(id) as T;
-type Pane = 'continue' | 'signin' | 'register' | 'verify' | 'forgot' | 'reset';
+type Pane = 'continue' | 'signin' | 'register' | 'verify' | 'forgot' | 'reset' | 'googleName';
 
 let selCls = localStorage.getItem('empire.cls') || 'knight';
 let selCol = localStorage.getItem('empire.color') || PLAYER_COLORS[Math.floor(Math.random() * 16)];
 let pendingEmail = '';
 let waiting = false;
+let gTicket = '';
 
 function msg(text: string, info = false) {
   const e = $('lerr');
@@ -27,7 +28,7 @@ function busy(on: boolean) {
 export function showPane(p: Pane) {
   document.querySelectorAll<HTMLElement>('#login .pane').forEach(el => el.classList.toggle('on', el.dataset.pane === p));
   const tabs = $('auth-tabs');
-  tabs.classList.toggle('hidden', p === 'continue' || p === 'verify' || p === 'reset');
+  tabs.classList.toggle('hidden', p === 'continue' || p === 'verify' || p === 'reset' || p === 'googleName');
   tabs.querySelectorAll<HTMLElement>('button').forEach(b => b.classList.toggle('on', b.dataset.tab === p));
   msg('');
   const focus: Partial<Record<Pane, string>> = { signin: 'lid', register: 'remail', verify: 'vcode', forgot: 'femail', reset: 'xcode' };
@@ -39,10 +40,32 @@ export function showPane(p: Pane) {
 }
 
 function renderPickers() {
-  $('classes').innerHTML = classCardsHtml(selCls);
-  $('colors').innerHTML = colorSwatchesHtml(selCol);
-  $('classes').querySelectorAll<HTMLElement>('[data-cls]').forEach(c => c.onclick = () => { selCls = c.dataset.cls!; renderPickers(); });
-  $('colors').querySelectorAll<HTMLElement>('[data-col]').forEach(c => c.onclick = () => { selCol = c.dataset.col!; renderPickers(); });
+  for (const [cl, co] of [['classes', 'colors'], ['gclasses', 'gcolors']]) {
+    $(cl).innerHTML = classCardsHtml(selCls);
+    $(co).innerHTML = colorSwatchesHtml(selCol);
+    $(cl).querySelectorAll<HTMLElement>('[data-cls]').forEach(c => c.onclick = () => { selCls = c.dataset.cls!; renderPickers(); });
+    $(co).querySelectorAll<HTMLElement>('[data-col]').forEach(c => c.onclick = () => { selCol = c.dataset.col!; renderPickers(); });
+  }
+}
+
+/** "Sign in with Google" — only shown when the server has a GOOGLE_CLIENT_ID configured. */
+async function initGoogle() {
+  let id = '';
+  try { id = (await (await fetch('/config.json')).json()).googleClientId || ''; } catch { return; }
+  if (!id) return;
+  const s = document.createElement('script');
+  s.src = 'https://accounts.google.com/gsi/client';
+  s.async = true;
+  s.onload = () => {
+    const g = (window as any).google?.accounts?.id;
+    if (!g) return;
+    g.initialize({ client_id: id, callback: (r: { credential: string }) => send({ t: 'google', credential: r.credential }, 'Signing in with Google…') });
+    document.querySelectorAll<HTMLElement>('#login .gsi').forEach(box => {
+      box.classList.remove('hidden');
+      g.renderButton(box.querySelector('.gbtn'), { theme: 'filled_black', size: 'large', shape: 'pill', text: 'continue_with', width: 280 });
+    });
+  };
+  document.head.appendChild(s);
 }
 
 function send(m: Record<string, unknown>, text = 'One moment…') {
@@ -102,6 +125,16 @@ export function initAuth() {
   $('vcode').addEventListener('input', () => { if ($('vcode').value.replace(/\D/g, '').length === 6) verify(); });
   $('verify-resend').onclick = e => { e.preventDefault(); send({ t: 'resend', email: pendingEmail }, 'Sending…'); };
 
+  const gfinish = () => {
+    const name = $('gname').value.trim();
+    if (name.length < 3) return msg('Lord name must be at least 3 characters');
+    localStorage.setItem('empire.cls', selCls);
+    localStorage.setItem('empire.color', selCol);
+    send({ t: 'googleFinish', ticket: gTicket, name, cls: selCls, color: selCol }, 'Founding your dynasty…');
+  };
+  $('gname-go').onclick = gfinish;
+  onEnter(['gname'], gfinish);
+
   const forgot = () => {
     const email = $('femail').value.trim();
     if (!/^\S+@\S+\.\S+$/.test(email)) return msg('Please enter a valid email address');
@@ -129,11 +162,13 @@ export function initAuth() {
     busy(false);
     pendingEmail = m.email;
     if (m.step === 'verify') { showPane('verify'); $('verify-text').textContent = m.text; $('vcode').value = ''; }
+    if (m.step === 'googleName') { gTicket = m.ticket; showPane('googleName'); $('gname-text').textContent = m.text; $('gname').value = m.suggest || ''; localStorage.setItem('empire.id', m.email); return; }
     if (m.step === 'reset') { showPane('reset'); $('reset-text').textContent = m.text; $('xcode').value = ''; }
   });
   conn.on('welcome', m => { busy(false); localStorage.setItem('empire.token', m.token); localStorage.setItem('empire.name', m.name); });
   conn.on('token', m => localStorage.setItem('empire.token', m.token));
 
+  void initGoogle();
   const tok = localStorage.getItem('empire.token');
   const name = localStorage.getItem('empire.name');
   if (tok && name) { $('cont-name').textContent = name; showPane('continue'); }

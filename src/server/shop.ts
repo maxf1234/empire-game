@@ -1,6 +1,6 @@
 import { TILE } from '../shared/constants';
 import {
-  WEAPON_BY_ID, FORGE_MAX, FORGE_NAMES, forgeCost, ARMOR_BY_ID, ABILITY_BY_ID, CONSUMABLES, canAfford, payCost, RES, ResName, ARMORS,
+  WEAPON_BY_ID, FORGE_MAX, FORGE_NAMES, forgeCost, forgeMats, MATERIALS, ARMOR_BY_ID, ABILITY_BY_ID, CONSUMABLES, canAfford, payCost, RES, ResName, ARMORS,
 } from '../shared/defs';
 import type { World } from './world';
 import type { Account } from './types';
@@ -133,6 +133,14 @@ export function give(w: World, acc: Account, name: string, res: string, amount: 
   return null;
 }
 
+function matsMissing(acc: Account, need: Record<string, number>): string | null {
+  for (const [k, n] of Object.entries(need)) if ((acc.mats[k] || 0) < n) return `Needs ${n} ${MATERIALS[k].icon} ${MATERIALS[k].name} (dropped by monsters)`;
+  return null;
+}
+function payMats(acc: Account, need: Record<string, number>) {
+  for (const [k, n] of Object.entries(need)) acc.mats[k] = (acc.mats[k] || 0) - n;
+}
+
 /**
  * The Forge: craft Blacksmith-only weapons and temper owned weapons to masterwork levels.
  * Requires standing in your own territory with a working Blacksmith of high enough level.
@@ -151,7 +159,10 @@ export function forgeWeapon(w: World, acc: Account, op: string, id: string): str
     if (smith < wd.smith) return `Requires a level ${wd.smith} Blacksmith`;
     if (acc.level < wd.level) return `Requires level ${wd.level}`;
     if (!canAfford(acc.res, wd.cost)) return 'Not enough resources';
+    const mErr = matsMissing(acc, wd.mats || {});
+    if (mErr) return mErr;
     payCost(acc.res, wd.cost);
+    payMats(acc, wd.mats || {});
     acc.weapons.push(wd.id);
     acc.weapon = wd.id;
     acc.rt.infoVer++;
@@ -166,7 +177,10 @@ export function forgeWeapon(w: World, acc: Account, op: string, id: string): str
     if (smith < next) return `Requires a level ${next} Blacksmith`;
     const cost = forgeCost(wd, next);
     if (!canAfford(acc.res, cost)) return 'Not enough resources';
+    const mErr = matsMissing(acc, forgeMats(next));
+    if (mErr) return mErr;
     payCost(acc.res, cost);
+    payMats(acc, forgeMats(next));
     acc.forge[wd.id] = next;
     acc.rt.infoVer++;
     w.toast(acc.id, `⚒️ ${FORGE_NAMES[next]} ${wd.name} (+${next})!`, 'good');

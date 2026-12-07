@@ -792,6 +792,85 @@ function drawWeapon(ctx: CanvasRenderingContext2D, a: number, o: CharOpts, bob: 
   }
 }
 
+// ------------------------------------------------------------------ army units & caravans
+export function drawCart(ctx: CanvasRenderingContext2D, x: number, y: number, a: number, walk: number, col: string) {
+  ctx.save();
+  ctx.translate(x, y);
+  shadowEllipse(ctx, 0, 10, 26, 8, 0.3);
+  const flip = Math.cos(a) < 0 ? -1 : 1;
+  ctx.scale(flip, 1);
+  const bob = Math.sin(walk * 8) * 1;
+  // ox
+  ctx.fillStyle = '#6b4a2b';
+  ctx.beginPath(); ctx.ellipse(18, 2 + bob, 11, 7, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(28, -1 + bob, 5, 4.5, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#e8dcc0'; ctx.fillRect(27, -7 + bob, 1.5, 4); ctx.fillRect(30, -7 + bob, 1.5, 4);
+  ctx.fillStyle = '#3a2a1a';
+  for (const lx of [12, 22]) { const st = Math.sin(walk * 8 + lx) * 2; ctx.fillRect(lx + st, 7, 2.5, 6); ctx.fillRect(lx + 3 - st, 7, 2.5, 6); }
+  // shaft
+  ctx.strokeStyle = '#5a3a1c'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(-2, 2); ctx.lineTo(12, 2); ctx.stroke();
+  // cart bed with goods
+  ctx.fillStyle = '#8b5a2b'; ctx.fillRect(-22, -6, 22, 11);
+  ctx.fillStyle = '#a0703a'; ctx.fillRect(-22, -6, 22, 3);
+  ctx.fillStyle = '#c9a26b'; ctx.beginPath(); ctx.ellipse(-15, -8, 6, 5, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#d8b878'; ctx.beginPath(); ctx.ellipse(-7, -9, 5, 4.5, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = col; ctx.fillRect(-21, -2, 20, 2);
+  // wheel
+  ctx.strokeStyle = '#3a2412'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(-11, 7, 6, 0, Math.PI * 2); ctx.stroke();
+  ctx.save(); ctx.translate(-11, 7); ctx.rotate(walk * 3);
+  ctx.beginPath(); ctx.moveTo(-6, 0); ctx.lineTo(6, 0); ctx.moveTo(0, -6); ctx.lineTo(0, 6); ctx.stroke(); ctx.restore();
+  ctx.restore();
+}
+
+export function drawRam(ctx: CanvasRenderingContext2D, x: number, y: number, a: number, swing: number, col: string) {
+  ctx.save();
+  ctx.translate(x, y);
+  shadowEllipse(ctx, 0, 12, 26, 9, 0.35);
+  ctx.rotate(a);
+  const thrust = swing >= 0 && swing < 0.4 ? Math.sin(swing / 0.4 * Math.PI) * 10 : 0;
+  // frame & roof
+  ctx.fillStyle = '#5a3a1c'; ctx.fillRect(-20, -13, 36, 26);
+  ctx.fillStyle = '#7a5230'; ctx.fillRect(-18, -11, 32, 22);
+  ctx.strokeStyle = '#4a2e16'; ctx.lineWidth = 1;
+  for (let i = -16; i < 14; i += 5) { ctx.beginPath(); ctx.moveTo(i, -11); ctx.lineTo(i, 11); ctx.stroke(); }
+  ctx.fillStyle = col; ctx.fillRect(-18, -2, 32, 4);
+  // ram log
+  ctx.fillStyle = '#6b4423'; ctx.fillRect(-10 + thrust, -3.5, 36, 7);
+  ctx.fillStyle = '#707880'; ctx.beginPath(); ctx.moveTo(26 + thrust, -6); ctx.lineTo(33 + thrust, 0); ctx.lineTo(26 + thrust, 6); ctx.closePath(); ctx.fill();
+  // wheels
+  ctx.fillStyle = '#2a1a10';
+  for (const [wx, wy] of [[-14, -14], [8, -14], [-14, 14], [8, 14]]) { ctx.beginPath(); ctx.ellipse(wx, wy, 5, 2.5, 0, 0, Math.PI * 2); ctx.fill(); }
+  ctx.restore();
+}
+
+export function drawKnightRider(ctx: CanvasRenderingContext2D, x: number, y: number, a: number, walk: number, moving: boolean, swing: number, col: string, skin: number) {
+  ctx.save();
+  ctx.translate(x, y);
+  shadowEllipse(ctx, 0, 12, 22, 8, 0.32);
+  const flip = Math.cos(a) < 0 ? -1 : 1;
+  ctx.save();
+  ctx.scale(flip, 1);
+  const gallop = moving ? Math.sin(walk * 11) : 0;
+  // horse
+  ctx.fillStyle = '#4a3020';
+  for (const [lx, ph] of [[-12, 0], [-6, 1.5], [8, 0.7], [13, 2.2]] as [number, number][]) {
+    const st = moving ? Math.sin(walk * 11 + ph) * 3 : 0;
+    ctx.fillRect(lx + st, 4, 3, 10);
+  }
+  ctx.fillStyle = '#6b4a30';
+  ctx.beginPath(); ctx.ellipse(0, 2 + gallop, 17, 8, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(12, -2 + gallop); ctx.lineTo(19, -14 + gallop); ctx.lineTo(25, -11 + gallop); ctx.lineTo(18, 2 + gallop); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#2a1a10'; ctx.fillRect(15, -15 + gallop, 4, 9);
+  ctx.strokeStyle = '#2a1a10'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(-17, 0 + gallop); ctx.quadraticCurveTo(-23, 4, -21, 10); ctx.stroke();
+  // caparison in banner colour
+  ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(-12, -3 + gallop); ctx.lineTo(10, -3 + gallop); ctx.lineTo(8, 7 + gallop); ctx.lineTo(-10, 7 + gallop); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  ctx.restore();
+  // rider
+  drawCharacter(ctx, x, y - 12, a, { color: col, armor: 3, cls: 'knight', weapon: 0, swing, walk: 0, moving: false, scale: 0.8, skin, shieldCol: col });
+}
+
 // ------------------------------------------------------------------ monsters
 export function drawMonster(ctx: CanvasRenderingContext2D, type: number, x: number, y: number, a: number, walk: number, swing: number, night: number) {
   ctx.save();

@@ -13,6 +13,7 @@ import { economyTick, rankingTick } from './economy';
 const PORT = Number(process.env.PORT) || 3000;
 const SAVE_FILE = process.env.SAVE_FILE || path.join(process.cwd(), 'data', 'world.json');
 const BOTS = Number(process.env.BOTS ?? 10);
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
 const PUBLIC = path.join(process.cwd(), 'public');
 
 const MIME: Record<string, string> = {
@@ -34,6 +35,11 @@ rankingTick(w);
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://x');
   if (url.pathname === '/health') { res.writeHead(200); res.end('ok'); return; }
+  if (url.pathname === '/config.json') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' });
+    res.end(JSON.stringify({ googleClientId: GOOGLE_CLIENT_ID || null }));
+    return;
+  }
   let p = path.normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, '');
   if (p === '/' || p === '\\') p = '/index.html';
   const file = path.join(PUBLIC, p);

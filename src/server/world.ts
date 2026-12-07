@@ -16,7 +16,7 @@ export function newRuntime(): AccountRuntime {
   return {
     bids: new Set(), keep: null, nw: 0, bldValue: 0, powerProd: 0, powerCons: 0, eff: 1, income: emptyRes(), upkeep: 0,
     caps: emptyRes(), blackoutUntil: 0, infoVer: 1, rank: 0, smith: 0, footmen: 0, royalBounty: 0, lastAlert: 0,
-    invites: new Set(), chatReady: 0,
+    invites: new Set(), chatReady: 0, pop: 0, popUnits: 0, popWork: 0, staff: 1, pactOffers: new Set(), vis: [],
   };
 }
 
@@ -82,12 +82,21 @@ export class World {
 
   isSafe(x: number, y: number): boolean { return Math.hypot(x, y) < SAFE_RADIUS_TILES * TILE; }
 
+  /** Same clan, or bound by a peace pact: they cannot harm each other. */
   friendly(a: number, b: number): boolean {
     if (a === b) return true;
     if (!a || !b) return false;
+    return this.sameClan(a, b) || this.pacts.has(this.pactKey(a, b));
+  }
+  sameClan(a: number, b: number): boolean {
+    if (a === b) return true;
     const A = this.accounts.get(a), B = this.accounts.get(b);
     return !!(A && B && A.clan && A.clan === B.clan);
   }
+
+  // ------------------------------------------------------------------ diplomacy
+  pacts = new Map<string, { a: number; b: number; since: number; breakAt: number }>();
+  pactKey(a: number, b: number): string { return a < b ? `${a}:${b}` : `${b}:${a}`; }
 
   buildingAtTile(tx: number, ty: number): Building | undefined {
     const id = this.occ.get(this.tkey(tx, ty));
@@ -137,7 +146,7 @@ export class World {
       abilities: ['dash'], slots: ['dash', null, null, null], potions: 2, bombs: 0,
       xp: 0, level: 1, kills: 0, deaths: 0, clan: null, x: 0, y: 0, inWorld: false, bounty: 0,
       created: Date.now(), lastSeen: Date.now(), bot, titles: [], traitorUntil: 0, shieldLeft: SPAWN_SHIELD,
-      bestNW: 0, destroyed: 0, forge: {}, rt: newRuntime(),
+      bestNW: 0, destroyed: 0, forge: {}, mats: {}, techs: [null, null, null, null], googleSub: '', rt: newRuntime(),
     };
     this.registerAccount(acc);
     this.updateRadius();
@@ -257,7 +266,7 @@ export class World {
       acc.rt.bids.add(b.id);
       if (b.type === 'keep') { acc.rt.keep = b; this.keeps.add(b); }
     }
-    if (b.type === 'keep' || b.type === 'outpost') this.claims.add(b);
+    if (b.type === 'keep' || b.type === 'outpost') { this.claims.add(b); if (b.type === 'outpost' && b.connected === undefined) b.connected = true; }
   }
 
   removeBuilding(b: Building) {
@@ -301,7 +310,8 @@ export class World {
 
   /** Centre (in tiles) and radius of a territory claim. */
   claimOf(b: Building): [number, number, number] {
-    return [b.tx + b.def.w / 2, b.ty + b.def.h / 2, claimRadius(b.type, b.level)];
+    const r = b.type === 'outpost' && b.connected === false ? 1.5 : claimRadius(b.type, b.level);
+    return [b.tx + b.def.w / 2, b.ty + b.def.h / 2, r];
   }
 
   /** Which account's territory covers this tile (the claim whose edge is farthest away wins). */
@@ -330,9 +340,81 @@ export class World {
     }
     return false;
   }
+  // ------------------------------------------------------------------ fog of war
+  /** Static vision of an account's buildings [x, y, r] (px); refreshed by the economy tick. */
+  buildingVision(acc: Account): number[][] {
+    const out: number[][] = [];
+    for (const id of acc.rt.bids) {
+      const b = this.buildings.get(id);
+      if (!b || b.collapseAt) continue;
+      const [cx, cy] = this.bcenter(b);
+      let r = 0;
+      if (b.type === 'keep' || b.type === 'outpost') r = this.claimOf(b)[2] * TILE + 160;
+      else if (b.def.vision) r = b.def.vision * (1 + 0.15 * (b.level - 1));
+      else if (b.def.turret) r = b.def.turret.range + 60;
+      else r = 220;
+      out.push([Math.round(cx), Math.round(cy), Math.round(r)]);
+    }
+    // merge sources that are fully inside a bigger one
+    out.sort((a, b) => b[2] - a[2]);
+    const kept: number[][] = [];
+    for (const v of out) if (!kept.some(k => Math.hypot(k[0] - v[0], k[1] - v[1]) + v[2] <= k[2])) kept.push(v);
+    return kept;
+  }
+  private visCache = new Map<number, { tick: number; src: number[][] }>();
+  /** Every vision source of an account (and its clan / pact allies) this tick. */
+  visionOf(accId: number): number[][] {
+    const c = this.visCache.get(accId);
+    if (c && c.tick === this.tick) return c.src;
+    const src: number[][] = [];
+    const add = (id: number) => {
+      const a = this.accounts.get(id);
+      if (!a) return;
+      src.push(...(a.rt.vis || []));
+      const p = this.players.get(id);
+      if (p && p.alive) src.push([p.x, p.y, p.eagleUntil > this.time ? 1000 : 640]);
+    };
+    add(accId);
+    const A = this.accounts.get(accId);
+    if (A?.clan) for (const id of this.clans.get(A.clan)?.members || []) if (id !== accId) add(id);
+    for (const p of this.pacts.values()) if (p.a === accId || p.b === accId) add(p.a === accId ? p.b : p.a);
+    for (const f of this.footmen.values()) if (this.friendly(f.owner, accId)) src.push([f.x, f.y, f.utype === 4 ? 200 : 340]);
+    this.visCache.set(accId, { tick: this.tick, src });
+    return src;
+  }
+  canSee(accId: number, x: number, y: number, src = this.visionOf(accId)): boolean {
+    for (const v of src) { const dx = v[0] - x, dy = v[1] - y; if (dx * dx + dy * dy <= v[2] * v[2]) return true; }
+    return false;
+  }
+
+  /** Outposts only hold land while linked to the Keep through a chain of overlapping claims. */
+  updateConnectivity(acc: Account) {
+    const keep = acc.rt.keep;
+    const mine = [...this.claims].filter(c => c.owner === acc.id && c.type === 'outpost');
+    if (!mine.length) return;
+    const full = (b: Building): [number, number, number] => [b.tx + b.def.w / 2, b.ty + b.def.h / 2, claimRadius(b.type, b.level)];
+    const linked = new Set<Building>();
+    const queue: Building[] = keep ? [keep] : [];
+    while (queue.length) {
+      const c = queue.pop()!;
+      const [cx, cy, cr] = full(c);
+      for (const o of mine) {
+        if (linked.has(o)) continue;
+        const [ox, oy, or] = full(o);
+        if (Math.hypot(ox - cx, oy - cy) <= cr + or * 0.5) { linked.add(o); queue.push(o); }
+      }
+    }
+    for (const o of mine) {
+      const was = o.connected !== false;
+      o.connected = linked.has(o);
+      if (was && !o.connected) this.toast(acc.id, '🚩 An outpost has been cut off from your Keep! Its land is lost until the chain is restored.', 'bad');
+      else if (!was && o.connected) this.toast(acc.id, '🚩 An outpost is linked to your Keep again.', 'good');
+    }
+  }
+
   inFriendlyTerritory(tx: number, ty: number, acc: Account): boolean {
     for (const k of this.claims) {
-      if (k.owner === acc.id || !this.friendly(k.owner, acc.id)) continue;
+      if (k.owner === acc.id || !this.sameClan(k.owner, acc.id)) continue;
       const [cx, cy, r] = this.claimOf(k);
       if (Math.hypot(tx + 0.5 - cx, ty + 0.5 - cy) <= r) return true;
     }

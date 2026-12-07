@@ -23,7 +23,8 @@ Environment variables:
 | `PUBLIC_URL` | – | your game's URL, linked in emails |
 | `REQUIRE_EMAIL_VERIFY` | `1` if `SMTP_URL` set | require a 6-digit email code before a new account can play |
 | `TRUST_PROXY` | – | set to `1` behind a reverse proxy (Caddy, Fly, Render) so rate limits use the real client IP |
-| `ECONOMY_SPEED` | 1 | global pace of production and upkeep (0.5 = everything takes twice as long) |
+| `ECONOMY_SPEED` | 0.5 | global pace of production and upkeep (0.5 = everything takes twice as long) |
+| `GOOGLE_CLIENT_ID` | – | enables "Sign in with Google" (see below) |
 
 Other scripts: `npm run typecheck` and `npm test`. The test is a headless 8-minute world simulation with bots, plus a save/load round-trip.
 
@@ -32,6 +33,15 @@ Other scripts: `npm run typecheck` and `npm test`. The test is a headless 8-minu
 Players sign up with **email + lord name + password** (8+ characters, hashed with scrypt). With `SMTP_URL` configured, new accounts confirm their email with a 6-digit code. Players can reset a forgotten password by email, and can change their email or password, or sign out everywhere, from the 👤 Account panel. Logins, sign-ups and outgoing emails are rate-limited. Emails are never shown to other players.
 
 For transactional email, any SMTP provider works (Resend, Postmark, Amazon SES, Mailgun, Brevo...).
+
+**Sign in with Google.** Set it up like this:
+
+1. In Google Cloud Console, go to *APIs & Services → Credentials*.
+2. Choose *Create credentials → OAuth client ID → Web application*.
+3. Under *Authorized JavaScript origins*, add your site's origin (for example `https://empire.example.com`, plus `http://localhost:8080` for local testing).
+4. Set `GOOGLE_CLIENT_ID` to the client ID it gives you.
+
+The button then appears on the sign-in and sign-up screens. The server verifies each Google ID token (audience, issuer, expiry and verified email). First-time Google users pick a lord name. A Google login is linked to an existing lord only if that lord's email was already verified.
 
 ## Architecture
 
@@ -56,16 +66,30 @@ For transactional email, any SMTP provider works (Resend, Postmark, Amazon SES, 
   * Most buildings consume power. If demand exceeds supply, every consumer in your empire slows down proportionally, so windmills, watermills and mana shrines are prime raid targets.
   * Placement rules reward geography: lumber mills near forest, quarries near hills, mines on ore veins, watermills by water.
 
+* **Population:** every building employs 👷 workers, and every soldier needs a bed.
+  * Houses (and the Keep) provide housing.
+  * Understaffed empires produce less and generate less power.
+* **Regions:** the map is split into named regions: Fertile Vale, Old Forest, Stonelands, Iron Hills, Golden Reach and Crystal Wastes.
+  * Each region boosts one kind of production.
+  * Crystal exists *only* in the rare Crystal Wastes.
+* **Caravans:** producers more than 7 tiles from a depot (the Keep or a Warehouse) stockpile their goods 📦 and send them home by cart. Anyone who destroys a cart takes its cargo.
+* **Build times** are measured in minutes and grow with level.
 * **Growing:** upgrade any building (right-click it, or hover it and press **U**). **Outposts** 🚩 claim new land around themselves. Chain them outward from your border; each Keep level allows one more.
 
 ### Combat and progression
 
-* **Combat:** 9 weapons, 5 armors, 13 abilities, potions and fire bombs.
+* **Combat:** 11 weapons, 5 armors, 13 abilities, potions and fire bombs.
   * **The Forge (G):** a Blacksmith forges weapons the shop doesn't sell, including the life-stealing Runeblade and the chain-lightning Stormbow. It also tempers any weapon from +1 up to +5 Legendary (+10% damage per level, with a visible glow). Higher tiers need a higher-level Blacksmith.
   * Monsters get stronger toward the world's edge.
-  * Barracks train footmen, and towers defend territory automatically.
+  * Towers defend territory automatically.
+* **Armies:** Barracks train Spearmen, Archers, Knights and Battering Rams. Each needs population and food upkeep.
+  * Orders: **N** follow, **J** march to the cursor and attack, **P** guard home.
+* **Doctrines (K):** each Keep level from 2 to 5 unlocks a tier. Choose one of Trade, War or Arcane per tier; switching later costs 150%.
+* **Diplomacy (L):** peace pacts make two lords allies, with no friendly fire and shared vision.
+  * Breaking a pact gives 2 minutes' warning.
+* **Fog of war:** you only see what you, your soldiers, your buildings and your allies can see. The server never sends hidden enemies to the client.
 * **Death:**
-  * Killed by a player: you lose 20% of your resources, 20% of your empire's value goes to the killer as gold, and all your buildings are destroyed.
+  * Killed by a player: you keep your empire, but drop 75% of the goods you carry, and the killer takes 20%. Destroying someone's *Keep* still collapses their whole empire.
   * Killed by a monster: you lose 10% of your gold.
   * After respawning you get a 5-minute shield, which breaks if you attack.
 * **Clans:** up to 5 members. Betrayal is allowed, but leaving marks you a *Traitor* for 10 minutes (+25% damage taken).

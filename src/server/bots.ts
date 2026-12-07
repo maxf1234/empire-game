@@ -3,8 +3,9 @@
 import { TILE, PLAYER_RADIUS, SAFE_RADIUS_TILES } from '../shared/constants';
 import {
   BUILDING_BY_ID, CLASSES, WEAPON_BY_ID, WEAPONS, ARMORS, ARMOR_BY_ID, ABILITY_BY_ID, canAfford, upgradeCost,
-  keepRadius, PLAYER_COLORS, RES, forgeCost,
+  keepRadius, PLAYER_COLORS, RES, forgeCost, TECH_TIERS, TECHS, UNIT_BY_ID,
 } from '../shared/defs';
+import { trainUnit, armySize, chooseTech, armyOrder, soldiersOf } from './army';
 import type { World } from './world';
 import type { Player, BotBrain, Account, Building } from './types';
 import { validatePlacement, placeBuilding, upgradeBuilding, repairBuilding, countType, computeYield } from './buildings';
@@ -18,8 +19,8 @@ const TITLE = ['Sir', 'Lady', 'Lord', 'Baron', 'Dame', 'Count', 'Duke', 'Earl'];
 
 // Build plan: [type, desired count]. Bots walk this list and build the first unmet, affordable item.
 const PLAN: [string, number][] = [
-  ['farm', 1], ['lumbermill', 1], ['windmill', 1], ['quarry', 1], ['archertower', 1], ['farm', 2], ['goldmine', 1],
-  ['treasury', 1], ['outpost', 1], ['windmill', 2], ['market', 1], ['lumbermill', 2], ['archertower', 2], ['ironmine', 1],
+  ['house', 1], ['farm', 1], ['lumbermill', 1], ['windmill', 1], ['house', 2], ['quarry', 1], ['archertower', 1], ['farm', 2],
+  ['goldmine', 1], ['house', 3], ['warehouse', 1], ['treasury', 1], ['outpost', 1], ['house', 4], ['windmill', 2], ['market', 1], ['lumbermill', 2], ['archertower', 2], ['ironmine', 1],
   ['blacksmith', 1], ['watermill', 1], ['barracks', 1], ['windmill', 3], ['cannontower', 1], ['quarry', 2],
   ['temple', 1], ['outpost', 2], ['goldmine', 2], ['crystalmine', 1], ['manashrine', 1], ['magetower', 1], ['treasury', 2],
   ['archertower', 4], ['cannontower', 2], ['trebuchet', 1], ['farm', 4], ['market', 2], ['watchtower', 2],
@@ -99,6 +100,27 @@ function manageEconomy(w: World, p: Player, b: BotBrain) {
     let site = findSite(w, acc, t);
     if (!site) { type = 'watermill'; site = findSite(w, acc, type); }
     if (site) { placeBuilding(w, acc, type, site[0], site[1]); return; }
+  }
+  // housing: keep everyone employed
+  if (acc.rt.staff < 0.95 && countType(w, acc, 'house') < 14 && canAfford(acc.res, BUILDING_BY_ID.house.cost)) {
+    const site = findSite(w, acc, 'house');
+    if (site) { placeBuilding(w, acc, 'house', site[0], site[1]); return; }
+  }
+  // doctrines
+  for (let tier = 0; tier < TECH_TIERS.length; tier++) {
+    if (acc.techs[tier] || keep.level < TECH_TIERS[tier].keep || !canAfford(acc.res, TECH_TIERS[tier].cost, 1.5)) continue;
+    const opts = TECHS.filter(x => x.tier === tier);
+    chooseTech(w, acc, opts[(acc.id + tier) % opts.length].id);
+    break;
+  }
+  // army
+  for (const id of acc.rt.bids) {
+    const bk = w.buildings.get(id);
+    if (!bk || bk.type !== 'barracks' || (bk.queue && bk.queue.length >= 2)) continue;
+    const a = armySize(w, acc);
+    if (a.units + a.queued >= a.cap || acc.rt.pop - acc.rt.popUnits < acc.rt.popWork * 0.6) continue;
+    const unit = bk.level >= 2 && Math.random() < 0.3 ? 'knight' : Math.random() < 0.5 ? 'archer' : 'spearman';
+    if (canAfford(acc.res, UNIT_BY_ID[unit].cost, 1.5)) trainUnit(w, acc, bk.id, unit);
   }
   // keep upgrade
   if (keep.level < 5 && canAfford(acc.res, upgradeCost(BUILDING_BY_ID.keep, keep.level + 1)) && acc.rt.bids.size > 5 + keep.level * 3) {
@@ -262,7 +284,7 @@ function think(w: World, p: Player, b: BotBrain) {
       const d = Math.hypot(x - p.x, y - p.y);
       if (d < bestD) { bestD = d; best = k; }
     }
-    if (best) { b.mode = 'raid'; b.targetKind = 'b'; b.target = best.id; w.toast(best.owner, `⚔️ ${acc.name} is marching on your lands!`, 'bad'); return; }
+    if (best) { b.mode = 'raid'; b.targetKind = 'b'; b.target = best.id; if (soldiersOf(w, acc.id).length) armyOrder(w, acc, 'follow', 0, 0); w.toast(best.owner, `⚔️ ${acc.name} is marching on your lands!`, 'bad'); return; }
   }
   if (b.mode === 'raid') {
     const tb = w.buildings.get(b.target);
@@ -280,6 +302,8 @@ function think(w: World, p: Player, b: BotBrain) {
       return;
     }
     b.mode = 'hunt'; b.targetKind = '';
+    const army = soldiersOf(w, acc.id);
+    if (army.length && army[0].order !== 'guard') armyOrder(w, acc, 'guard', 0, 0);
   }
 
   // hunt monsters around home

@@ -2,9 +2,11 @@ import { DT } from '../shared/constants';
 import type { World } from './world';
 import { updatePlayers, updateProjectiles } from './combat';
 import { updateBuildings } from './buildings';
-import { updateMonsters, updateFootmen, spawnTick } from './monsters';
+import { updateMonsters, spawnTick } from './monsters';
+import { updateUnits } from './army';
 import { economyTick, rankingTick } from './economy';
 import { updateBots } from './bots';
+import { diplomacyTick } from './diplomacy';
 
 /** Advance the world by one fixed tick. */
 export function step(w: World) {
@@ -15,9 +17,9 @@ export function step(w: World) {
   updateBots(w);
   updatePlayers(w);
   updateMonsters(w);
-  updateFootmen(w);
+  updateUnits(w);
   updateProjectiles(w);
   updateBuildings(w);
   if (w.tick % 20 === 0) { economyTick(w); spawnTick(w); }
-  if (w.tick % 40 === 0 || w.tick === 1) { rankingTick(w); w.updateRadius(); }
+  if (w.tick % 40 === 0 || w.tick === 1) { rankingTick(w); diplomacyTick(w); w.updateRadius(); }
 }

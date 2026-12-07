@@ -2,7 +2,7 @@ import { promises as fs, existsSync, readFileSync } from 'fs';
 import path from 'path';
 import { World, newRuntime } from './world';
 import { BUILDING_BY_ID, emptyRes, RES } from '../shared/defs';
-import type { Account, Building, Clan } from './types';
+import type { Account, Building, Clan, Footman } from './types';
 
 const SAVE_VERSION = 1;
 
@@ -15,12 +15,18 @@ export function serialize(w: World): string {
   });
   const buildings = [...w.buildings.values()].filter(b => !b.collapseAt).map(b => ({
     id: b.id, type: b.type, owner: b.owner, tx: b.tx, ty: b.ty, level: b.level, hp: Math.round(b.hp), maxHp: b.maxHp,
-    buildEnd: b.buildEnd, yieldN: b.yieldN,
+    buildEnd: b.buildEnd, yieldN: b.yieldN, stock: b.stock || null, stockSince: b.stockSince || 0,
+    queue: b.queue || [], trainEnd: b.trainEnd || 0, connected: b.connected,
   }));
+  const units = [...w.footmen.values()].filter(f => f.hp > 0).map(f => ({
+    id: f.id, owner: f.owner, barracks: f.barracks, utype: f.utype, lvl: f.lvl, order: f.order, ox: f.ox, oy: f.oy,
+    goods: f.goods, dest: f.dest, speed: f.speed, x: Math.round(f.x), y: Math.round(f.y), hp: Math.round(f.hp), maxHp: f.maxHp,
+  }));
+  const pacts = [...w.pacts.values()];
   const clans = [...w.clans.values()];
   return JSON.stringify({
     v: SAVE_VERSION, seed: w.seed, time: w.time, nextId: w.nextId, R: w.R, revoltReadyAt: w.revoltReadyAt,
-    accounts, buildings, clans,
+    accounts, buildings, clans, units, pacts,
   });
 }
 
@@ -40,6 +46,9 @@ export function load(file: string): World | null {
     acc.email = typeof acc.email === 'string' ? acc.email : '';
     acc.emailVerified = !!acc.emailVerified;
     acc.forge = acc.forge && typeof acc.forge === 'object' ? acc.forge : {};
+    acc.mats = acc.mats && typeof acc.mats === 'object' ? acc.mats : {};
+    acc.techs = Array.isArray(acc.techs) ? [0, 1, 2, 3].map(i => acc.techs[i] || null) : [null, null, null, null];
+    acc.googleSub = typeof acc.googleSub === 'string' ? acc.googleSub : '';
     w.registerAccount(acc);
   }
   w.R = Math.max(data.R || 0, w.R);
@@ -52,6 +61,8 @@ export function load(file: string): World | null {
       id: raw.id!, type: raw.type!, def, owner: raw.owner!, tx: raw.tx!, ty: raw.ty!, level: raw.level || 1,
       hp: raw.hp || def.hp, maxHp: raw.maxHp || def.hp, buildEnd: raw.buildEnd || 0, disabledUntil: 0,
       yieldN: raw.yieldN ?? 1, fireReady: 0, collapseAt: 0, lastHit: -100, spawnReady: 0,
+      stock: raw.stock || null, stockSince: raw.stockSince || 0, queue: raw.queue || [], trainEnd: raw.trainEnd || 0,
+      connected: raw.connected,
     };
     w.addBuilding(b);
   }
@@ -61,6 +72,13 @@ export function load(file: string): World | null {
     w.clans.set(c.tag, c);
   }
   for (const a of w.accounts.values()) if (a.clan && !w.clans.has(a.clan)) a.clan = null;
+  for (const u of (data.units || []) as Footman[]) {
+    if (!w.accounts.has(u.owner)) continue;
+    w.footmen.set(u.id, { ...u, angle: 0, targetKind: '', target: 0, attackReady: 0, nextThink: 0, slowUntil: 0, swingT: -10 });
+  }
+  for (const pc of (data.pacts || []) as { a: number; b: number; since: number; breakAt: number }[]) {
+    if (w.accounts.has(pc.a) && w.accounts.has(pc.b)) w.pacts.set(w.pactKey(pc.a, pc.b), pc);
+  }
   return w;
 }
 

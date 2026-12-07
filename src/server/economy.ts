@@ -2,13 +2,15 @@
 // keep the richest player in check.
 import { TILE } from '../shared/constants';
 import {
-  RES, emptyRes, buildingValue, levelMult, netWorthValue, CLASS_BY_ID, FOOTMAN, Res,
+  RES, emptyRes, buildingValue, levelMult, netWorthValue, CLASS_BY_ID, Res, UNITS, UNIT_CART,
 } from '../shared/defs';
+import { REGION_TYPES, regionTypeAt } from '../shared/terrain';
+import { mods, depotsOf, isRemote, stockGoods } from './army';
 import type { World } from './world';
 import type { Account } from './types';
 
-/** Global pace of the economy (production and upkeep). 1 = default; 0.5 = everything takes twice as long. */
-export const ECONOMY_SPEED = Math.max(0.05, Math.min(10, Number(process.env.ECONOMY_SPEED) || 1));
+/** Global pace of the economy (production and upkeep). 1 = fast; default 0.5 for a slower, more strategic pace. */
+export const ECONOMY_SPEED = Math.max(0.05, Math.min(10, Number(process.env.ECONOMY_SPEED) || 0.5));
 
 const BASE_CAPS: Res = { gold: 1000, wood: 300, stone: 300, food: 300, iron: 150, crystal: 80 };
 
@@ -23,14 +25,20 @@ export function wealthDamping(nw: number): number {
 
 export function economyTick(w: World) {
   const t = w.time;
-  const footmenByOwner = new Map<number, number>();
-  for (const f of w.footmen.values()) footmenByOwner.set(f.owner, (footmenByOwner.get(f.owner) || 0) + 1);
-
+  const unitPop = new Map<number, number>(), unitFood = new Map<number, number>();
+  for (const f of w.footmen.values()) {
+    const u = UNITS[f.utype];
+    if (!u || f.utype === UNIT_CART) continue;
+    unitPop.set(f.owner, (unitPop.get(f.owner) || 0) + u.pop);
+    unitFood.set(f.owner, (unitFood.get(f.owner) || 0) + u.food);
+  }
   for (const acc of w.accounts.values()) {
     const rt = acc.rt;
+    const m = mods(acc);
     const caps = { ...BASE_CAPS };
     const income = emptyRes();
-    let prodPow = 0, cons = 0, smith = 0, nBld = 0, bldValue = 0;
+    let prodPow = 0, cons = 0, smith = 0, nBld = 0, bldValue = 0, housing = 0, workers = 0;
+    w.updateConnectivity(acc);
 
     for (const id of rt.bids) {
       const b = w.buildings.get(id);
@@ -38,8 +46,11 @@ export function economyTick(w: World) {
       const def = b.def;
       bldValue += buildingValue(def, b.level);
       nBld += def.id === 'wall' || def.id === 'gate' ? 0.1 : 1;
-      if (def.storage) for (const k of RES) caps[k] += (def.storage[k] || 0) * levelMult(b.level);
-      if (b.buildEnd || b.collapseAt || b.disabledUntil > t) continue;
+      if (def.storage) for (const k of RES) caps[k] += (def.storage[k] || 0) * levelMult(b.level) * m.storage;
+      if (b.buildEnd || b.collapseAt) continue;
+      if (def.housing) housing += def.housing * levelMult(b.level);
+      if (def.workers) workers += def.workers;
+      if (b.disabledUntil > t) continue;
       if (def.power > 0) {
         let p = def.power;
         if (def.rule === 'wind') p *= b.yieldN;
@@ -50,28 +61,44 @@ export function economyTick(w: World) {
       }
       if (def.id === 'blacksmith') smith = Math.max(smith, b.level);
     }
+    housing = Math.floor(housing * m.housing);
+    const soldiers = unitPop.get(acc.id) || 0;
+    // soldiers get beds first; whoever is left works the buildings
+    const staff = workers > 0 ? Math.max(0, Math.min(1, (housing - soldiers) / workers)) : 1;
+    prodPow *= m.power * (workers > 0 ? 0.5 + 0.5 * staff : 1);
     if (rt.blackoutUntil > t) prodPow = 0;
     const eff = cons > 0 ? Math.min(1, prodPow / cons) : 1;
 
+    let mult = (1 + CLASS_BY_ID[acc.cls].income) * wealthDamping(rt.nw) * ECONOMY_SPEED * m.all;
+    if (w.revolt && w.revolt.target === acc.id) mult *= 0.75;
+    const depots = depotsOf(w, acc);
+    const direct = emptyRes();
     for (const id of rt.bids) {
       const b = w.buildings.get(id);
       if (!b || !b.def.prod || b.buildEnd || b.collapseAt || b.disabledUntil > t) continue;
       const def = b.def;
-      let f = levelMult(b.level) * (def.power < 0 ? eff : 1);
+      let f = levelMult(b.level) * (def.power < 0 ? eff : 1) * (def.workers ? staff : 1) * mult;
       if (def.rule && def.rule !== 'farm' && def.rule !== 'wind') f *= b.yieldN;
+      const reg = REGION_TYPES[regionTypeAt(b.tx + (def.w >> 1), b.ty + (def.h >> 1), w.seed)];
       const prod = def.prod!;
-      for (const k of RES) if (prod[k]) income[k] += prod[k]! * f;
+      const out = emptyRes();
+      for (const k of RES) {
+        if (!prod[k]) continue;
+        let v = prod[k]! * f * (reg.prod[k] || 1);
+        if (k === 'gold') v *= m.gold;
+        if (k === 'crystal') v *= m.crystal;
+        out[k] = v;
+        income[k] += v;
+      }
+      if (isRemote(w, depots, b)) stockGoods(w, acc, b, out, depots);
+      else for (const k of RES) direct[k] += out[k];
     }
     const online = w.players.has(acc.id);
-    if (online) income.gold += 1; // the steady trickle every citizen earns while present in the realm
+    if (online) { direct.gold += ECONOMY_SPEED; income.gold += ECONOMY_SPEED; } // the steady trickle every citizen earns while present
 
-    let mult = (1 + CLASS_BY_ID[acc.cls].income) * wealthDamping(rt.nw) * ECONOMY_SPEED;
-    if (w.revolt && w.revolt.target === acc.id) mult *= 0.75;
-    for (const k of RES) income[k] *= mult;
-
-    const upkeep = upkeepFor(nBld) * ECONOMY_SPEED;
+    const upkeep = upkeepFor(nBld) * ECONOMY_SPEED * m.upkeep;
     for (const k of RES) {
-      if (income[k] > 0 && acc.res[k] < caps[k]) acc.res[k] = Math.min(caps[k], acc.res[k] + income[k]);
+      if (direct[k] > 0 && acc.res[k] < caps[k]) acc.res[k] = Math.min(caps[k], acc.res[k] + direct[k]);
     }
     acc.res.gold -= upkeep;
     if (acc.res.gold < 0) {
@@ -86,18 +113,19 @@ export function economyTick(w: World) {
         w.toast(acc.id, '💸 You cannot pay upkeep! Your buildings are falling into disrepair.', 'bad');
       }
     }
-    const fm = footmenByOwner.get(acc.id) || 0;
-    rt.footmen = fm;
-    if (fm) {
-      acc.res.food -= fm * FOOTMAN.food;
+    const food = unitFood.get(acc.id) || 0;
+    rt.footmen = soldiers;
+    if (food) {
+      acc.res.food -= food;
       if (acc.res.food < 0) {
         acc.res.food = 0;
-        for (const f of w.footmen.values()) if (f.owner === acc.id) f.hp -= f.maxHp * 0.03;
+        for (const f of w.footmen.values()) if (f.owner === acc.id && f.utype !== UNIT_CART) f.hp -= f.maxHp * 0.03;
+        if (t - rt.lastAlert > 30 && online) { rt.lastAlert = t; w.toast(acc.id, '🍖 Your army is starving! Build farms.', 'bad'); }
       }
     }
 
     income.gold -= upkeep;
-    income.food -= fm * FOOTMAN.food;
+    income.food -= food;
     rt.income = income;
     rt.upkeep = upkeep;
     rt.caps = caps;
@@ -105,6 +133,11 @@ export function economyTick(w: World) {
     rt.powerCons = cons;
     rt.eff = eff;
     rt.smith = smith;
+    rt.pop = housing;
+    rt.popUnits = soldiers;
+    rt.popWork = workers;
+    rt.staff = staff;
+    rt.vis = w.buildingVision(acc);
     rt.bldValue = bldValue;
     rt.nw = netWorthValue(acc.res) + 0.6 * bldValue;
     for (const k of RES) if (!Number.isFinite(acc.res[k])) acc.res[k] = 0;

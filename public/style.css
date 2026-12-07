@@ -83,6 +83,8 @@ input { font-family: inherit; }
 
 #topright { position: absolute; top: 8px; right: 8px; width: 196px; }
 #minimap { display: block; width: 180px; height: 180px; margin: 0 auto; cursor: pointer; border-radius: 50%; box-shadow: 0 0 0 3px rgba(20,14,8,0.9), 0 4px 20px rgba(0,0,0,0.6); background: #10202e; }
+#region { margin-top: 6px; text-align: center; font-size: 11px; color: #e8d6a8; text-shadow: 0 1px 2px #000; max-width: 200px; }
+#region:empty { display: none; }
 #lbmini { margin-top: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-size: 12px; }
 .lbh { color: var(--gold); font-weight: bold; margin-bottom: 3px; }
 .lbh .online { float: right; color: #8d7d63; font-weight: normal; font-size: 10px; margin-top: 2px; }
@@ -95,7 +97,7 @@ input { font-family: inherit; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #555; margin-right: 4px; vertical-align: middle; }
 .dot.on { background: #5f5; box-shadow: 0 0 4px #5f5; }
 
-#menu { position: absolute; top: 330px; right: 8px; display: flex; flex-direction: column; gap: 5px; }
+#menu { position: absolute; top: 330px; right: 8px; display: flex; flex-direction: column; flex-wrap: wrap-reverse; max-height: calc(100vh - 340px); align-content: flex-start; gap: 5px; }
 #menu button { position: relative; width: 46px; height: 46px; font-size: 20px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; color: #fff; }
 #menu button:hover { border-color: var(--gold); background: #33241a; }
 #menu button span { position: absolute; bottom: 1px; right: 3px; font-size: 9px; color: #a8916a; font-family: sans-serif; }
@@ -250,3 +252,6 @@ input.code { font-size: 28px; letter-spacing: 12px; text-align: center; width: 2
 .slot.forged.f5 { box-shadow: inset 0 0 14px rgba(255,200,60,0.7); border-color: #ffcf4a; }
 .slot.forged .cnt { color: #ffd34d; }
 .forge-stars { color: #ffcf4a; letter-spacing: 1px; }
+#login .gsi { margin-top: 12px; text-align: center; }
+#login .gsi .or { color: #a08c68; font-size: 12px; margin-bottom: 8px; }
+#login .gsi .gbtn { display: inline-block; min-height: 44px; }

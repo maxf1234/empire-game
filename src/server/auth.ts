@@ -171,5 +171,31 @@ export class Auth {
     for (const [k, v] of this.pendingRegs) if (v.code.expires < now) this.pendingRegs.delete(k);
     for (const [k, v] of this.resetCodes) if (v.expires < now) this.resetCodes.delete(k);
     for (const [k, v] of this.emailChange) if (v.expires < now) this.emailChange.delete(k);
+    for (const [k, v] of googleTickets) if (v.expires < now) googleTickets.delete(k);
   }
 }
+
+// ---------------------------------------------------------------- Google sign-in
+export const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
+export interface GoogleId { sub: string; email: string; name: string }
+
+/** Verify a Google Identity Services ID token. Returns null when invalid. */
+export async function verifyGoogle(credential: string): Promise<GoogleId | null> {
+  if (!GOOGLE_CLIENT_ID || typeof credential !== 'string' || credential.length > 4096) return null;
+  try {
+    const r = await fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(credential), { signal: AbortSignal.timeout(8000) });
+    if (!r.ok) return null;
+    const j = await r.json() as Record<string, string>;
+    if (j.aud !== GOOGLE_CLIENT_ID) return null;
+    if (j.iss !== 'accounts.google.com' && j.iss !== 'https://accounts.google.com') return null;
+    if (Number(j.exp) * 1000 < Date.now()) return null;
+    if (j.email_verified !== 'true' && (j.email_verified as unknown) !== true) return null;
+    return { sub: j.sub, email: normEmail(j.email), name: j.given_name || j.name || '' };
+  } catch (e) {
+    console.error('[google] verify failed:', (e as Error).message);
+    return null;
+  }
+}
+
+/** Google sign-ins that still need a lord name, keyed by a one-time ticket. */
+export const googleTickets = new Map<string, GoogleId & { expires: number }>();

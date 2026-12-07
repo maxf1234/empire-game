@@ -32,6 +32,7 @@
         <input id="lpass" type="password" placeholder="Password" maxlength="128" autocomplete="current-password">
       </div>
       <button class="primary" id="signin-go">⚔️ Enter the Realm</button>
+      <div class="gsi hidden"><div class="or">or</div><div class="gbtn"></div></div>
       <div class="links"><a href="#" id="to-forgot">Forgot password?</a> · <a href="#" id="to-register">New here? Create an account</a></div>
     </form>
 
@@ -48,6 +49,18 @@
       <div id="colors"></div>
       <label class="agree"><input type="checkbox" id="ragree"> I will play fair: no cheating, bots or abuse of other players.</label>
       <button class="primary" id="register-go">👑 Found my Dynasty</button>
+      <div class="gsi hidden"><div class="or">or</div><div class="gbtn"></div></div>
+    </form>
+
+    <form class="pane" data-pane="googleName" onsubmit="return false">
+      <div class="note-text" id="gname-text"></div>
+      <div class="fields col"><input id="gname" placeholder="Lord name (shown to everyone)" maxlength="16" autocomplete="nickname"></div>
+      <div class="label">Choose your path</div>
+      <div id="gclasses"></div>
+      <div class="label">Your banner</div>
+      <div id="gcolors"></div>
+      <button class="primary" id="gname-go">👑 Found my Dynasty</button>
+      <div class="links"><a href="#" class="to-signin">Back</a></div>
     </form>
 
     <form class="pane" data-pane="verify" onsubmit="return false">
@@ -85,6 +98,7 @@
 
   <div id="topright" class="ui-block">
     <canvas id="minimap" width="180" height="180" title="Click for the world map (M)"></canvas>
+    <div id="region"></div>
     <div id="lbmini"></div>
   </div>
 
@@ -93,6 +107,8 @@
     <button id="menu-shop" title="Shop (V)">🛒<span>V</span></button>
     <button id="menu-clan" title="Clan (C)">🛡️<span>C</span></button>
     <button id="menu-ranks" title="Rankings (Tab)">🏆<span>Tab</span></button>
+    <button id="menu-tech" title="Doctrines (K)">📖<span>K</span></button>
+    <button id="menu-diplo" title="Diplomacy (L)">🤝<span>L</span></button>
     <button id="menu-map" title="World map (M)">🗺️<span>M</span></button>
     <button id="menu-help" title="How to play (H)">📜<span>H</span></button>
     <button id="menu-account" title="Account">👤</button>

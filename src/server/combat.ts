@@ -1,8 +1,8 @@
 import {
-  DT, PLAYER_RADIUS, RESPAWN_TIME, SPAWN_SHIELD, KILL_LOOT, TILE, keysToVector,
+  DT, PLAYER_RADIUS, RESPAWN_TIME, SPAWN_SHIELD, KILL_LOOT, DEATH_LOSS, TILE, keysToVector,
 } from '../shared/constants';
 import {
-  WEAPON_BY_ID, ARMOR_BY_ID, CLASS_BY_ID, PROJ_TYPES, ProjType, RES, emptyRes, MONSTERS, CONSUMABLES, FORGE_BONUS,
+  WEAPON_BY_ID, ARMOR_BY_ID, CLASS_BY_ID, PROJ_TYPES, ProjType, RES, emptyRes, MONSTERS, CONSUMABLES, FORGE_BONUS, UNIT_CART, MAT_DROPS, MATERIALS,
 } from '../shared/defs';
 import { moveCircle, angleDiff, distToRect } from '../shared/physics';
 import { TILE_INFO, T } from '../shared/terrain';
@@ -10,6 +10,7 @@ import { E, BOOM } from '../shared/protocol';
 import type { World } from './world';
 import type { Player, Monster, Footman, Building, Source, Projectile, Account } from './types';
 import { destroyBuilding, wipeEmpire } from './buildings';
+import { cartDestroyed, mods } from './army';
 
 // ------------------------------------------------------------------ multipliers
 export function pvpMult(w: World, attacker: number, victim: number): number {
@@ -28,10 +29,11 @@ export function pvpMult(w: World, attacker: number, victim: number): number {
 export function attackMult(w: World, p: Player, kind: 'melee' | 'ranged' | 'ability'): number {
   const c = CLASS_BY_ID[p.acc.cls];
   let m = 1 + 0.01 * (p.acc.level - 1);
-  const forged = (p.acc.forge[p.acc.weapon] || 0) * FORGE_BONUS;
+  const md = mods(p.acc);
+  const forged = (p.acc.forge[p.acc.weapon] || 0) * FORGE_BONUS + md.weapon;
   if (kind === 'melee') m += c.melee + p.acc.rt.smith * 0.08 + forged;
   else if (kind === 'ranged') m += c.ranged + p.acc.rt.smith * 0.08 + forged;
-  else m += c.ability;
+  else m += c.ability + md.ability;
   if (p.warcryUntil > w.time) m *= 1.15;
   return m;
 }
@@ -96,6 +98,7 @@ export function hurtFootman(w: World, f: Footman, amount: number, src: Source): 
     w.ev(f.x, f.y, [E.DIE, 2, f.id]);
     const killer = w.accounts.get(src.acc);
     if (killer && src.acc !== f.owner) w.addXp(killer, 15);
+    if (f.utype === UNIT_CART) cartDestroyed(w, f, src);
   }
   return dmg;
 }
@@ -152,6 +155,12 @@ export function killMonster(w: World, m: Monster, src: Source) {
   if (acc) {
     const incomeMult = 1 + CLASS_BY_ID[acc.cls].income;
     lootTo(w, acc, m.def.loot, m.mult * incomeMult, m.x, m.y);
+    for (const [mat, chance] of MAT_DROPS[m.def.id] || []) {
+      if (Math.random() < chance * Math.min(2, m.mult)) {
+        acc.mats[mat] = (acc.mats[mat] || 0) + 1;
+        w.toast(acc.id, `${MATERIALS[mat].icon} You found a ${MATERIALS[mat].name}! (forge material)`, 'good');
+      }
+    }
     w.addXp(acc, m.def.xp * m.mult);
   }
 }
@@ -167,12 +176,15 @@ export function killPlayer(w: World, v: Player, src: Source) {
   if ((!killerId || killerId === v.id) && w.time - v.lastHitTime < 10) killerId = v.lastHitBy;
   const K = killerId && killerId !== v.id ? w.accounts.get(killerId) : undefined;
   if (K && !w.friendly(K.id, v.id)) {
+    // The victim keeps their empire but loses 75% of the goods they hold; 20% goes to the killer.
     const loot = emptyRes();
     for (const k of RES) {
-      const amt = Math.floor(v.acc.res[k] * KILL_LOOT);
-      v.acc.res[k] -= amt; K.res[k] += amt; loot[k] = amt;
+      const held = v.acc.res[k];
+      const amt = Math.floor(held * KILL_LOOT);
+      v.acc.res[k] = Math.max(0, held - Math.floor(held * DEATH_LOSS));
+      K.res[k] += amt; loot[k] = amt;
     }
-    const bldGold = Math.floor(v.acc.rt.bldValue * KILL_LOOT);
+    const bldGold = 0;
     const bounty = Math.floor(v.acc.bounty + v.acc.rt.royalBounty);
     K.res.gold += bldGold + bounty;
     v.acc.bounty = 0;
@@ -192,10 +204,8 @@ export function killPlayer(w: World, v: Player, src: Source) {
       w.revolt = null;
       w.revoltReadyAt = w.time + 1200;
     }
-    const n = v.acc.rt.bids.size;
-    wipeEmpire(w, v.acc);
-    w.system(`⚔️ ${K.name} slew ${v.acc.name} and plundered ${totalGold} gold${bounty ? ` (incl. ${bounty} bounty)` : ''}${n ? `. ${n} buildings burn to the ground!` : '.'}`);
-    w.toast(v.id, `💀 Slain by ${K.name}. You lost 20% of your wealth${n ? ' and your empire has fallen' : ''}.`, 'bad');
+    w.system(`⚔️ ${K.name} slew ${v.acc.name} and plundered ${totalGold} gold${bounty ? ` (incl. ${bounty} bounty)` : ''}.`);
+    w.toast(v.id, `💀 Slain by ${K.name}. You lost ${Math.round(DEATH_LOSS * 100)}% of the goods you held (${Math.round(KILL_LOOT * 100)}% went to them). Your empire still stands.`, 'bad');
     w.toast(K.id, `🏆 You slew ${v.acc.name}! +${totalGold} gold and 20% of their goods.`, 'good');
   } else {
     const lost = Math.floor(v.acc.res.gold * 0.1);

@@ -4,10 +4,10 @@ import type { IncomingMessage } from 'http';
 import {
   TILE, VIEW_HALF_W, VIEW_HALF_H, BUILDING_SNAPSHOT_EVERY, ME_EVERY, xpForLevel,
   F_SHIELD, F_CLOAK, F_IRONSKIN, F_HASTE, F_SLOW, F_CROWN, F_TRAITOR, F_DEAD, F_RECALL, F_WARCRY, F_BOUNTY,
-  F_REVOLT_TARGET, F_PILLAGE, BF_CONSTRUCTING, BF_DISABLED, BF_UNPOWERED, BF_BLACKOUT, BF_COLLAPSING, MAX_LEVEL,
+  F_REVOLT_TARGET, F_PILLAGE, BF_CONSTRUCTING, BF_DISABLED, BF_UNPOWERED, BF_BLACKOUT, BF_COLLAPSING, BF_CUTOFF, BF_STOCK, BF_UNSTAFFED, MAX_LEVEL,
 } from '../shared/constants';
 import {
-  WEAPON_INDEX, ARMOR_INDEX, BUILDING_INDEX, CLASS_BY_ID, ARMOR_BY_ID, RES, keepRadius,
+  WEAPON_INDEX, ARMOR_INDEX, BUILDING_INDEX, CLASS_BY_ID, ARMOR_BY_ID, RES, keepRadius, upgradeTime, UNIT_CART,
 } from '../shared/defs';
 import type { PlayerInfo } from '../shared/protocol';
 import type { World } from './world';
@@ -17,10 +17,12 @@ import { useAbility } from './abilities';
 import { usePotion, throwBomb } from './combat';
 import { buy, equip, switchWeapon, trade, placeBounty, give, forgeWeapon } from './shop';
 import { clanOp, clanInfo } from './clans';
+import { trainUnit, armyOrder, chooseTech, armySize, soldiersOf } from './army';
+import { pactOp, diplomacyInfo } from './diplomacy';
 
 import {
   Auth, BAD_WORDS, REQUIRE_VERIFY, hashPass, checkPass, newToken, normEmail, validEmail, nameError, passError,
-  loginLimiter, accountLimiter, registerLimiter,
+  loginLimiter, accountLimiter, registerLimiter, verifyGoogle, googleTickets,
 } from './auth';
 import { mailEnabled } from './mailer';
 
@@ -163,6 +165,39 @@ export class Net {
         // same answer whether or not the account exists
         return this.send(c, { t: 'authStep', step: 'reset', email, text: `If a lord is registered to ${email}, a reset code is on its way.` });
       }
+      case 'google': {
+        const g = await verifyGoogle(String(msg.credential || ''));
+        if (!g) return fail('Google sign-in failed. Please try again.');
+        let acc = [...w.accounts.values()].find(a => a.googleSub === g.sub);
+        if (!acc) {
+          acc = w.byEmail.get(g.email);
+          // link to the existing lord with that email — only if they proved they own it, so nobody can pre-claim someone's address
+          if (acc && !acc.bot && acc.emailVerified) acc.googleSub = g.sub;
+          else acc = undefined;
+        }
+        if (acc) { if (!acc.token) w.setToken(acc, newToken()); return this.enter(c, acc); }
+        const ticket = newToken();
+        googleTickets.set(ticket, { ...g, expires: Date.now() + 15 * 60_000 });
+        const suggest = g.name.replace(/[^A-Za-z0-9_ ]/g, '').slice(0, 16);
+        return this.send(c, { t: 'authStep', step: 'googleName', email: g.email, ticket, suggest, text: `Signed in as ${g.email}. Choose your lord's name.` });
+      }
+      case 'googleFinish': {
+        const tk = googleTickets.get(String(msg.ticket || ''));
+        if (!tk || tk.expires < Date.now()) return fail('That sign-in expired. Please use Google again.');
+        const name = String(msg.name || '').trim().replace(/\s+/g, ' ');
+        const ne = nameError(name); if (ne) return fail(ne);
+        if (w.byName.has(name.toLowerCase())) return fail('That lord name is already taken');
+        const prior = w.byEmail.get(tk.email);
+        if (prior && prior.emailVerified) return fail('An account with that email already exists');
+        if (prior) w.setEmail(prior, '', false);   // an unverified claim on this address loses it to the verified Google owner
+        googleTickets.delete(String(msg.ticket));
+        const acc = w.createAccount(name, '', randomBytes(16).toString('hex'), '', String(msg.cls || 'knight'), String(msg.color || ''));
+        acc.googleSub = tk.sub;
+        w.setEmail(acc, tk.email, true);
+        w.setToken(acc, newToken());
+        w.system(`🎺 ${acc.name} has arrived in the realm!`);
+        return this.enter(c, acc);
+      }
       case 'reset': {
         const email = normEmail(msg.email);
         const acc = w.byEmail.get(email);
@@ -189,7 +224,7 @@ export class Net {
       case 'info': return this.sendAccount(c, acc);
       case 'changePass': {
         if (!loginLimiter.hit(c.ip)) return this.err(c, 'Too many attempts. Wait a minute.');
-        if (!(await checkPass(acc, String(msg.old || '')))) return this.err(c, 'Current password is wrong');
+        if (acc.passHash && !(await checkPass(acc, String(msg.old || '')))) return this.err(c, 'Current password is wrong');
         const pass = String(msg.pass || '');
         const pe = passError(pass); if (pe) return this.err(c, pe);
         acc.salt = randomBytes(16).toString('hex');
@@ -224,7 +259,7 @@ export class Net {
   sendAccount(c: Conn, acc: Account) {
     this.send(c, {
       t: 'account', name: acc.name, email: acc.email, verified: acc.emailVerified, created: acc.created,
-      mail: REQUIRE_VERIFY, pending: this.auth.emailChange.get(acc.id)?.email || null,
+      mail: REQUIRE_VERIFY, google: !!acc.googleSub, hasPass: !!acc.passHash, pending: this.auth.emailChange.get(acc.id)?.email || null,
     });
   }
 
@@ -259,7 +294,7 @@ export class Net {
 
   handle(c: Conn, msg: any) {
     const w = this.w;
-    if (['login', 'register', 'verify', 'resend', 'forgot', 'reset'].includes(msg.t)) {
+    if (['login', 'register', 'verify', 'resend', 'forgot', 'reset', 'google', 'googleFinish'].includes(msg.t)) {
       if (c.acc) return;
       void this.authMsg(c, msg);
       return;
@@ -298,6 +333,13 @@ export class Net {
         this.sendMe(c);
         return;
       }
+      case 'train': this.err(c, trainUnit(w, acc, num(msg.b), String(msg.u))); this.sendMe(c); return;
+      case 'army': {
+        const o = msg.o === 'follow' || msg.o === 'move' ? msg.o : 'guard';
+        return this.err(c, armyOrder(w, acc, o, num(msg.x), num(msg.y)));
+      }
+      case 'tech': this.err(c, chooseTech(w, acc, String(msg.id))); this.sendMe(c); return;
+      case 'pact': this.err(c, pactOp(w, acc, String(msg.op), msg.id ?? msg.name)); this.sendMe(c); return;
       case 'forge': this.err(c, forgeWeapon(w, acc, String(msg.op), String(msg.id))); this.sendMe(c); return;
       case 'equip': this.err(c, equip(acc, num(msg.slot), String(msg.id || ''))); this.sendMe(c); return;
       case 'weapon': switchWeapon(w, acc, String(msg.id)); this.sendMe(c); return;
@@ -411,8 +453,11 @@ export class Net {
     const ps: number[][] = [];
     const visible = w.pHash.queryRect(x0, y0, x1, y1);
     if (!me.alive) visible.push(me);
+    const vis = w.visionOf(acc.id);
+    const fogged = (owner: number, x: number, y: number) => !w.friendly(acc.id, owner) && !w.canSee(acc.id, x, y, vis);
     for (const q of visible) {
       if (q.id !== acc.id && q.cloakUntil > t && !w.friendly(acc.id, q.id) && me.eagleUntil <= t && Math.hypot(q.x - me.x, q.y - me.y) > 90) continue;
+      if (q.id !== acc.id && fogged(q.id, q.x, q.y) && w.crownId !== q.id) continue;
       need(q.id);
       ps.push([q.id, Math.round(q.x), Math.round(q.y), Math.round(q.angle * 100), Math.ceil(q.hp), q.maxHp, this.flags(q),
         (WEAPON_INDEX[q.acc.weapon] ?? 0) | ((q.acc.forge[q.acc.weapon] || 0) << 4), Math.min(999, Math.round((t - q.swingT) * 100))]);
@@ -423,9 +468,10 @@ export class Net {
         (m.slowUntil > t ? 1 : 0) | (m.targetKind ? 2 : 0), Math.min(999, Math.round((t - m.swingT) * 100))]);
     const fs: number[][] = [];
     for (const f of w.fHash.queryRect(x0, y0, x1, y1)) {
+      if (fogged(f.owner, f.x, f.y)) continue;
       need(f.owner);
       fs.push([f.id, Math.round(f.x), Math.round(f.y), Math.round(f.angle * 100), Math.ceil(f.hp / f.maxHp * 100), f.owner,
-        Math.min(999, Math.round((t - f.swingT) * 100))]);
+        Math.min(999, Math.round((t - f.swingT) * 100)), f.utype]);
     }
     const prs: number[][] = [];
     for (const pr of w.projectiles.values()) {
@@ -449,7 +495,10 @@ export class Net {
         if (o && b.def.power < 0 && o.rt.eff < 0.99) fl |= BF_UNPOWERED;
         if (o && o.rt.blackoutUntil > t) fl |= BF_BLACKOUT;
         if (b.collapseAt) fl |= BF_COLLAPSING;
-        const prog = b.buildEnd ? Math.round(100 * (1 - (b.buildEnd - t) / (b.level === 1 ? b.def.buildTime : 3 + b.level * 1.5))) : 100;
+        if (b.type === 'outpost' && b.connected === false) fl |= BF_CUTOFF;
+        if (b.stock && b.owner === acc.id) fl |= BF_STOCK;
+        if (o && b.def.workers && o.rt.staff < 0.7) fl |= BF_UNSTAFFED;
+        const prog = b.buildEnd ? Math.round(100 * (1 - (b.buildEnd - t) / (b.level === 1 ? b.def.buildTime : upgradeTime(b.def, b.level)))) : 100;
         bs.push([b.id, BUILDING_INDEX[b.type], b.tx, b.ty, b.owner, b.level, Math.max(0, Math.ceil(b.hp / b.maxHp * 100)), fl, prog]);
       }
       msg.b = bs;
@@ -490,6 +539,13 @@ export class Net {
       traitor: acc.traitorUntil > t ? Math.round(acc.traitorUntil - t) : 0, footmen: rt.footmen, smith: rt.smith,
       hp: p ? Math.ceil(p.hp) : 0, maxHp: p ? p.maxHp : 0, titles: acc.titles,
       dayTime: t, ...clanInfo(w, acc),
+      pop: [rt.popUnits, rt.popWork, rt.pop, +rt.staff.toFixed(2)], mats: acc.mats, techs: acc.techs,
+      army: { ...armySize(w, acc), order: soldiersOf(w, acc.id)[0]?.order || 'guard' },
+      barracks: [...rt.bids].map(id => w.buildings.get(id)).filter(b => b && b.type === 'barracks')
+        .map(b => ({ id: b!.id, q: b!.queue || [], left: b!.queue?.length ? Math.max(0, Math.round((b!.trainEnd || 0) - t)) : 0 })),
+      diplo: diplomacyInfo(w, acc),
+      vis: rt.vis,
+      caravans: [...w.footmen.values()].filter(f => f.owner === acc.id && f.utype === UNIT_CART).length,
     });
   }
 

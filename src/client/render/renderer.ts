@@ -1,11 +1,11 @@
 import { TILE, DAY_LENGTH, SAFE_RADIUS_TILES, F_SHIELD, F_CLOAK, F_IRONSKIN, F_CROWN, F_TRAITOR, F_DEAD, F_RECALL,
   F_WARCRY, F_BOUNTY, F_REVOLT_TARGET, F_HASTE, F_SLOW, F_PILLAGE,
-  BF_CONSTRUCTING, BF_DISABLED, BF_UNPOWERED, BF_BLACKOUT, BF_COLLAPSING } from '../../shared/constants';
-import { PROJ_TYPES, BuildingDef, CLASS_BY_ID, MONSTERS, claimRadius } from '../../shared/defs';
+  BF_CONSTRUCTING, BF_DISABLED, BF_UNPOWERED, BF_BLACKOUT, BF_COLLAPSING, BF_CUTOFF, BF_STOCK, BF_UNSTAFFED } from '../../shared/constants';
+import { PROJ_TYPES, BuildingDef, CLASS_BY_ID, MONSTERS, claimRadius, UNIT_CART } from '../../shared/defs';
 import { smoothstep, hash2 } from '../../shared/noise';
 import type { GameState, CBuilding } from '../state';
 import { TerrainRenderer, TreeObj } from './terrain';
-import { buildingSprite, buildingDynamic, treeSprite, drawCharacter, drawMonster, drawProjectile, SPRITE_PAD, SPRITE_TOP, hexToRgb } from './sprites';
+import { buildingSprite, buildingDynamic, treeSprite, drawCharacter, drawMonster, drawProjectile, drawCart, drawRam, drawKnightRider, shade, SPRITE_PAD, SPRITE_TOP, hexToRgb } from './sprites';
 import { fx } from './fx';
 
 export interface Camera { x: number; y: number; zoom: number }
@@ -164,8 +164,14 @@ export class Renderer {
       const info = st.infos.get(f.owner);
       const col = info?.color || '#888';
       drawables.push({ y: s.y, draw: () => {
-        drawCharacter(ctx, s.x, s.y, s.a, { color: col, armor: 2, cls: 'footman', weapon: 0, spear: true, swing: rt - f.swingStart, walk: f.walk, moving: moved > 0.05, scale: 0.85, shieldCol: col, skin: f.id % 5 });
-        if (f.hp < 100) this.hpBar(ctx, s.x, s.y - 26, 24, f.hp / 100, st.friendly(f.owner, st.myId) ? '#50d050' : '#e04040');
+        const sw = rt - f.swingStart, mv = moved > 0.05;
+        if (f.utype === 4) drawCart(ctx, s.x, s.y, s.a, f.walk, col);
+        else if (f.utype === 3) drawRam(ctx, s.x, s.y, s.a, sw, col);
+        else if (f.utype === 2) drawKnightRider(ctx, s.x, s.y, s.a, f.walk, mv, sw, col, f.id % 5);
+        else if (f.utype === 1) drawCharacter(ctx, s.x, s.y, s.a, { color: col, armor: 1, cls: 'ranger', weapon: 2, swing: sw, walk: f.walk, moving: mv, scale: 0.85, skin: f.id % 5, hood: shade(col, -0.35) });
+        else drawCharacter(ctx, s.x, s.y, s.a, { color: col, armor: 2, cls: 'footman', weapon: 0, spear: true, swing: sw, walk: f.walk, moving: mv, scale: 0.85, shieldCol: col, skin: f.id % 5 });
+        const big = f.utype === 2 || f.utype === 3;
+        if (f.hp < 100) this.hpBar(ctx, s.x, s.y - (big ? 36 : 26), big ? 32 : 24, f.hp / 100, st.friendly(f.owner, st.myId) ? '#50d050' : '#e04040');
       } });
     }
     for (const p of st.players.values()) {
@@ -212,6 +218,7 @@ export class Renderer {
     if (v.ghost) this.drawGhost(ctx, v.ghost);
     this.drawClouds(ctx, x0, y0, x1, y1);
     this.drawLighting(ctx, x0, y0, x1, y1, v, rt);
+    this.drawFog(ctx, x0, y0, x1, y1, v);
 
     // overlays in world space but above lighting
     ctx.setTransform(z * this.dpr, 0, 0, z * this.dpr, (this.W / 2 - this.cam.x * z + shx) * this.dpr, (this.H / 2 - this.cam.y * z + shy) * this.dpr);
@@ -479,6 +486,9 @@ export class Renderer {
       if (b.flags & BF_BLACKOUT) icons.push('🌑');
       else if ((b.flags & BF_UNPOWERED) && b.def.power < 0) icons.push('⚡');
       if (b.flags & BF_DISABLED) icons.push('🔧');
+      if (b.flags & BF_CUTOFF) icons.push('⛓️‍💥');
+      if (b.flags & BF_UNSTAFFED) icons.push('👥');
+      if (b.flags & BF_STOCK) icons.push('📦');
       if (icons.length) {
         ctx.font = '14px sans-serif';
         const bob = Math.sin(this.time * 4) * 2;
@@ -648,6 +658,38 @@ export class Renderer {
       fx.spawn({ x: v.me.x + (Math.random() - 0.5) * 900, y: v.me.y + (Math.random() - 0.5) * 600, vx: (Math.random() - 0.5) * 20, vy: (Math.random() - 0.5) * 20, life: 3, max: 3, size: 1.6, kind: 1, color: '#d8ff80', drag: 1 });
     }
     void rt;
+  }
+
+  /** Fog of war: everything outside your (and your allies') sight is shrouded. Enemies there are not even sent by the server. */
+  drawFog(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number, v: ViewState) {
+    const st = this.st;
+    const me = st.me;
+    if (!me) return;
+    const src: number[][] = [...(me.vis || [])];
+    if (v.me) src.push([v.me.x, v.me.y, 640]);
+    for (const p of st.players.values()) if (p.id !== st.myId && !(p.flags & F_DEAD) && st.friendly(p.id, st.myId)) src.push([p.x, p.y, 640]);
+    for (const f of st.footmen.values()) if (st.friendly(f.owner, st.myId)) src.push([f.x, f.y, f.utype === UNIT_CART ? 200 : 340]);
+    for (const b of st.buildings.values()) if (b.owner !== st.myId && st.friendly(b.owner, st.myId)) src.push([(b.tx + b.def.w / 2) * TILE, (b.ty + b.def.h / 2) * TILE, 260]);
+    src.push([0, 0, 900]); // the Royal Town is always watched
+    const lc = this.lctx, L = this.light, sc = 0.5, z = this.cam.zoom;
+    lc.globalCompositeOperation = 'source-over';
+    lc.clearRect(0, 0, L.width, L.height);
+    lc.fillStyle = 'rgba(12,14,22,0.62)';
+    lc.fillRect(0, 0, L.width, L.height);
+    lc.globalCompositeOperation = 'destination-out';
+    for (const [x, y, r] of src) {
+      if (x + r < x0 || x - r > x1 || y + r < y0 || y - r > y1) continue;
+      const s = this.worldToScreen(x, y);
+      const sx = s.x * sc, sy = s.y * sc, sr = r * z * sc;
+      const g = lc.createRadialGradient(sx, sy, sr * 0.8, sx, sy, sr);
+      g.addColorStop(0, 'rgba(0,0,0,1)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      lc.fillStyle = g;
+      lc.beginPath(); lc.arc(sx, sy, sr, 0, Math.PI * 2); lc.fill();
+    }
+    lc.globalCompositeOperation = 'source-over';
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.drawImage(L, 0, 0, this.W, this.H);
   }
 
   drawGlows(ctx: CanvasRenderingContext2D, k: number) {

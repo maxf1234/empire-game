@@ -1,7 +1,7 @@
 import { TILE, DT, PLAYER_RADIUS, SAFE_RADIUS_TILES, MAX_BUILDING_LEVEL } from '../shared/constants';
 import {
   BUILDING_BY_ID, BuildingDef, CLASS_BY_ID, canAfford, payCost, scaleCost, upgradeCost, buildingValue, levelMult, hpMult,
-  ruleMatches, costValue, keepRadius, outpostRadius, maxOutposts, FOOTMAN, Cost, RES,
+  ruleMatches, costValue, upgradeTime, keepRadius, outpostRadius, maxOutposts, FOOTMAN, Cost, RES,
 } from '../shared/defs';
 import { T, TILE_INFO } from '../shared/terrain';
 import { distToRect } from '../shared/physics';
@@ -9,6 +9,7 @@ import { E, BOOM } from '../shared/protocol';
 import type { World } from './world';
 import type { Account, Building, Source, Player, Monster, Footman } from './types';
 import { explode, hurtPlayer, hurtMonster, hurtFootman, hurtBuilding, spawnProjectile, lob } from './combat';
+import { tickBarracks, mods } from './army';
 
 export function buildCostMult(acc: Account): number { return 1 - CLASS_BY_ID[acc.cls].buildCost; }
 
@@ -140,7 +141,7 @@ export function upgradeBuilding(w: World, acc: Account, id: number): string | nu
   const newMax = buildingMaxHp(b.def, b.level, acc);
   b.hp += newMax - b.maxHp;
   b.maxHp = newMax;
-  b.buildEnd = w.time + 3 + b.level * 1.5;
+  b.buildEnd = w.time + upgradeTime(b.def, b.level);
   acc.rt.infoVer++;
   const [cx, cy] = w.bcenter(b);
   w.ev(cx, cy, [E.BUILD, b.def.w, b.def.h]);
@@ -194,7 +195,7 @@ export function destroyBuilding(w: World, b: Building, src: Source | null) {
   const [cx, cy] = w.bcenter(b);
   w.ev(cx, cy, [E.BDESTROY, b.def.w, b.def.h]);
   if (b.type === 'barracks') {
-    for (const f of w.footmen.values()) if (f.barracks === b.id) { w.footmen.delete(f.id); w.ev(f.x, f.y, [E.DIE, 2, f.id]); }
+    // soldiers survive their barracks and fall back to guarding the Keep
   }
   const owner = w.accounts.get(b.owner);
   const attacker = src && src.acc && src.acc !== b.owner ? w.accounts.get(src.acc) : undefined;
@@ -264,7 +265,7 @@ function fireTurret(w: World, b: Building, owner: Account) {
   const [cx, cy0] = w.bcenter(b);
   const cy = cy0 - b.def.h * TILE * 0.35;
   const src: Source = { kind: 'b', acc: b.owner, id: b.id };
-  const dmg = td.dmg * levelMult(b.level) * (1 + CLASS_BY_ID[owner.cls].turret);
+  const dmg = td.dmg * levelMult(b.level) * (1 + CLASS_BY_ID[owner.cls].turret) * mods(owner).turret * (b.type === 'outpost' && b.connected === false ? 0.5 : 1);
   const range = td.range * (1 + 0.04 * (b.level - 1));
   if (td.siege) {
     let best: Building | null = null, bestD = range;
@@ -326,21 +327,7 @@ export function updateBuildings(w: World) {
       if (fireTurret(w, b, owner)) b.fireReady = t + b.def.turret.rate / Math.min(1, eff) / (1 + 0.08 * (b.level - 1));
       else b.fireReady = t + 0.35;
     }
-    if (b.type === 'barracks' && t >= b.spawnReady) {
-      b.spawnReady = t + 12;
-      if (owner.rt.eff < 0.25 || owner.res.food < 5) continue;
-      let n = 0;
-      for (const f of w.footmen.values()) if (f.barracks === b.id) n++;
-      if (n < 1 + b.level) {
-        const [cx, cy] = w.bcenter(b);
-        const f: Footman = {
-          id: w.id(), owner: b.owner, barracks: b.id, x: cx, y: cy + b.def.h * TILE / 2 + 16, angle: Math.PI / 2,
-          hp: FOOTMAN.hp * levelMult(b.level) * 0.8, maxHp: FOOTMAN.hp * levelMult(b.level) * 0.8, targetKind: '', target: 0,
-          attackReady: 0, nextThink: 0, slowUntil: 0, swingT: -10,
-        };
-        w.footmen.set(f.id, f);
-      }
-    }
+    if (b.type === 'barracks') tickBarracks(w, b, owner);
   }
   // meteors
   for (let i = w.meteors.length - 1; i >= 0; i--) {

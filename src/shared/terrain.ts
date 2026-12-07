@@ -23,6 +23,69 @@ export const TILE_INFO: TileInfo[] = [
 ];
 export const DEP_NAMES = ['', 'Gold Vein', 'Iron Ore', 'Crystal'];
 
+// ---------------------------------------------------------------- regions
+/** The realm is split into regions (Voronoi cells), each with a resource specialty. Crystal lands are rare. */
+export const REGION_CELL = 44;
+export interface RegionType { id: string; name: string; icon: string; desc: string; prod: Partial<Record<string, number>> }
+export const REGION_TYPES: RegionType[] = [
+  { id: 'fertile', name: 'Fertile Vale', icon: '🌾', desc: 'Farms +60%', prod: { food: 1.6 } },
+  { id: 'timber', name: 'Old Forest', icon: '🌲', desc: 'Lumber +50%', prod: { wood: 1.5 } },
+  { id: 'stone', name: 'Stonelands', icon: '🪨', desc: 'Quarries +50%', prod: { stone: 1.5 } },
+  { id: 'iron', name: 'Iron Hills', icon: '⛓️', desc: 'Rich iron ore, mines +30%', prod: { iron: 1.3 } },
+  { id: 'gold', name: 'Golden Reach', icon: '🪙', desc: 'Rich gold veins, mines +20%', prod: { gold: 1.2 } },
+  { id: 'crystal', name: 'Crystal Wastes', icon: '💎', desc: 'The ONLY source of crystal, +30%', prod: { crystal: 1.3 } },
+];
+const NAME_A = ['Ash', 'Bryn', 'Cold', 'Dun', 'Elder', 'Fen', 'Gal', 'Hart', 'Isen', 'Kel', 'Lor', 'Mor', 'North', 'Oak', 'Raven', 'Silver', 'Thorn', 'Umber', 'Wolf', 'Wyr', 'Black', 'Briar', 'Glen', 'Hollow'];
+const NAME_B = ['mere', 'ford', 'wick', 'holm', 'moor', 'dale', 'reach', 'marsh', 'crest', 'fall', 'gate', 'wood', 'shire', 'barrow', 'field', 'haven', 'stead', 'vale'];
+export interface Region { cx: number; cy: number; sx: number; sy: number; type: number; name: string }
+function regionType(cx: number, cy: number, seed: number): number {
+  const u = hash2(cx, cy, seed + 4242);
+  return u < 0.24 ? 0 : u < 0.46 ? 1 : u < 0.64 ? 2 : u < 0.8 ? 3 : u < 0.93 ? 4 : 5;
+}
+export function regionSeed(cx: number, cy: number, seed: number): [number, number] {
+  return [(cx + 0.15 + 0.7 * hash2(cx, cy, seed + 4100)) * REGION_CELL, (cy + 0.15 + 0.7 * hash2(cx, cy, seed + 4200)) * REGION_CELL];
+}
+export function regionName(cx: number, cy: number, seed: number): string {
+  const a = NAME_A[Math.floor(hash2(cx, cy, seed + 4300) * NAME_A.length)];
+  const b = NAME_B[Math.floor(hash2(cx, cy, seed + 4400) * NAME_B.length)];
+  return a + b;
+}
+/** Region cell (cx, cy) whose seed is nearest to the tile. */
+export function regionCellAt(tx: number, ty: number, seed: number): [number, number] {
+  // jitter borders a little so they look natural
+  const jx = tx + (valueNoise(tx / 9, ty / 9, seed + 4500) - 0.5) * 14;
+  const jy = ty + (valueNoise(tx / 9, ty / 9, seed + 4600) - 0.5) * 14;
+  const gx = Math.floor(jx / REGION_CELL), gy = Math.floor(jy / REGION_CELL);
+  let best = Infinity, bx = gx, by = gy;
+  for (let dy = -1; dy <= 1; dy++)
+    for (let dx = -1; dx <= 1; dx++) {
+      const [sx, sy] = regionSeed(gx + dx, gy + dy, seed);
+      const d = (sx - jx) * (sx - jx) + (sy - jy) * (sy - jy);
+      if (d < best) { best = d; bx = gx + dx; by = gy + dy; }
+    }
+  return [bx, by];
+}
+export function regionTypeAt(tx: number, ty: number, seed: number): number {
+  const [cx, cy] = regionCellAt(tx, ty, seed);
+  return regionType(cx, cy, seed);
+}
+export function regionAt(tx: number, ty: number, seed: number): Region {
+  const [cx, cy] = regionCellAt(tx, ty, seed);
+  const [sx, sy] = regionSeed(cx, cy, seed);
+  return { cx, cy, sx, sy, type: regionType(cx, cy, seed), name: regionName(cx, cy, seed) };
+}
+/** All regions whose seed lies within radius R (tiles) of the centre. */
+export function listRegions(seed: number, R: number): Region[] {
+  const out: Region[] = [];
+  const n = Math.ceil(R / REGION_CELL) + 1;
+  for (let cy = -n; cy <= n; cy++)
+    for (let cx = -n; cx <= n; cx++) {
+      const [sx, sy] = regionSeed(cx, cy, seed);
+      if (Math.hypot(sx, sy) < R * 0.92) out.push({ cx, cy, sx, sy, type: regionType(cx, cy, seed), name: regionName(cx, cy, seed) });
+    }
+  return out;
+}
+
 export function elevation(x: number, y: number, seed: number, R: number): number {
   const d = Math.hypot(x, y);
   let e = fbm(x / 46, y / 46, seed, 5);
@@ -70,13 +133,18 @@ export function genTile(tx: number, ty: number, seed: number, R: number): number
   else t = T.SNOW;
 
   let dep = 0;
+  if (t === T.DEEP || t === T.WATER || t === T.MOUNTAIN || t === T.SNOW) return t;
   const rel = d / Math.max(R, 1);
+  const reg = regionTypeAt(tx, ty, seed);
   if (t === T.HILLS) {
-    if (valueNoise(tx / 5, ty / 5, seed + 77) > 0.76 && hash2(tx, ty, seed + 1) > 0.3) dep = DEP.IRON;
-    else if (e > 0.715 && valueNoise(tx / 6, ty / 6, seed + 99) > 0.74 && hash2(tx, ty, seed + 2) > 0.35) dep = DEP.CRYSTAL;
+    const ironThr = reg === 3 ? 0.62 : 0.85;
+    if (valueNoise(tx / 5, ty / 5, seed + 77) > ironThr && hash2(tx, ty, seed + 1) > 0.3) dep = DEP.IRON;
+    else if (reg === 5 && valueNoise(tx / 6, ty / 6, seed + 99) > 0.6 && hash2(tx, ty, seed + 2) > 0.3) dep = DEP.CRYSTAL;
   } else if (t === T.GRASS || t === T.PLAINS || t === T.SAND) {
-    const thr = 0.79 + 0.08 * rel; // gold is richer toward the heart of the realm
+    const thr = reg === 4 ? 0.7 : 0.86 + 0.05 * rel; // gold veins cluster in the Golden Reaches
     if (valueNoise(tx / 4.5, ty / 4.5, seed + 55) > thr && hash2(tx, ty, seed + 3) > 0.4) dep = DEP.GOLD;
+    else if (reg === 5 && valueNoise(tx / 6, ty / 6, seed + 99) > 0.8 && hash2(tx, ty, seed + 2) > 0.45) dep = DEP.CRYSTAL;
+    else if (reg === 3 && valueNoise(tx / 5, ty / 5, seed + 77) > 0.83 && hash2(tx, ty, seed + 1) > 0.4) dep = DEP.IRON;
   }
   return t | (dep << 4);
 }

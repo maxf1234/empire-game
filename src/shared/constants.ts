@@ -18,6 +18,7 @@ export const MAX_CLAN = 5;
 export const CLAN_COST = 500;
 export const SPAWN_SHIELD = 300;        // s - newbie / respawn protection
 export const RESPAWN_TIME = 8;          // s
+export const DEATH_LOSS = 0.75;      // share of held goods a slain lord loses
 export const KILL_LOOT = 0.2;           // killer takes 20% of victim's wealth
 export const TRAITOR_TIME = 600;        // s - betrayal mark
 export const DAY_LENGTH = 720;          // s for a full day/night cycle
@@ -61,4 +62,4 @@ export const F_SHIELD = 1, F_CLOAK = 2, F_IRONSKIN = 4, F_HASTE = 8, F_SLOW = 16
   F_WARCRY = 1024, F_BOUNTY = 2048, F_REVOLT_TARGET = 4096, F_PILLAGE = 8192;
 
 // Building flags
-export const BF_CONSTRUCTING = 1, BF_DISABLED = 2, BF_UNPOWERED = 4, BF_BLACKOUT = 8, BF_COLLAPSING = 16;
+export const BF_CONSTRUCTING = 1, BF_DISABLED = 2, BF_UNPOWERED = 4, BF_BLACKOUT = 8, BF_COLLAPSING = 16, BF_CUTOFF = 32, BF_STOCK = 64, BF_UNSTAFFED = 128;

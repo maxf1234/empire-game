@@ -16,6 +16,12 @@ export interface AccountRuntime {
   infoVer: number;
   rank: number;
   smith: number;        // best blacksmith level
+  pop: number;          // population housed
+  popUnits: number;     // population used by soldiers
+  popWork: number;      // workers demanded by buildings
+  staff: number;        // 0..1 share of jobs filled
+  pactOffers: Set<number>; // lords who offered us peace
+  vis: number[][];      // static vision sources from buildings
   footmen: number;
   royalBounty: number;
   lastAlert: number;
@@ -60,6 +66,9 @@ export interface Account {
   bestNW: number;
   destroyed: number;
   forge: Record<string, number>; // weapon id -> masterwork level (+0..+5)
+  mats: Record<string, number>;  // monster materials for the forge
+  techs: (string | null)[];      // chosen doctrine per tier
+  googleSub: string;             // Google account id ('' if none)
   rt: AccountRuntime;
 }
 
@@ -137,14 +146,22 @@ export interface Monster {
   swingT: number;
 }
 
+export type UnitOrder = 'guard' | 'follow' | 'move';
 export interface Footman {
   id: number;
   owner: number;
-  barracks: number;
+  barracks: number;      // home barracks (for carts: the building that shipped the goods)
+  utype: number;         // index into UNITS
+  lvl: number;           // strength level (barracks level when trained)
+  order: UnitOrder;
+  ox: number; oy: number; // march target for 'move'
+  goods?: Res;           // carts only
+  dest?: number;         // carts only: depot building id
+  speed: number;
   x: number; y: number;
   angle: number;
   hp: number; maxHp: number;
-  targetKind: 'p' | 'm' | 'f' | '';
+  targetKind: 'p' | 'm' | 'f' | 'b' | '';
   target: number;
   attackReady: number;
   nextThink: number;
@@ -181,6 +198,11 @@ export interface Building {
   level: number;
   hp: number; maxHp: number;
   buildEnd: number;
+  stock?: Res | null;    // goods waiting for a caravan (remote producers)
+  stockSince?: number;
+  queue?: string[];      // barracks training queue
+  trainEnd?: number;
+  connected?: boolean;   // outposts: linked to the keep through other claims
   disabledUntil: number;
   yieldN: number;
   fireReady: number;

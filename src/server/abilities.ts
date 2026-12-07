@@ -4,6 +4,7 @@ import { E, BOOM } from '../shared/protocol';
 import { circleBlocked } from '../shared/physics';
 import type { World } from './world';
 import type { Player, Source } from './types';
+import { mods } from './army';
 import { attackMult, spawnProjectile, explode } from './combat';
 
 const OFFENSIVE = new Set(['fireball', 'frostnova', 'sabotage', 'blackout', 'meteor', 'pillage']);
@@ -93,7 +94,7 @@ export function useAbility(w: World, p: Player, slot: number, x: number, y: numb
     }
   }
   if (def.useCost) payCost(p.acc.res, def.useCost);
-  p.cds[id] = t + def.cd * (1 - CLASS_BY_ID[p.acc.cls].cdr);
+  p.cds[id] = t + def.cd * (1 - CLASS_BY_ID[p.acc.cls].cdr) * (1 - mods(p.acc).cdr);
   w.ev(p.x, p.y, [E.ABILITY, p.id, ABILITIES.indexOf(def)]);
   return null;
 }

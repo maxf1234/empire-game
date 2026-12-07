@@ -48,7 +48,7 @@ export interface CPlayer {
   swingStart: number; seen: number; walk: number; lastX: number; lastY: number; moving: boolean;
 }
 export interface CMonster { id: number; type: number; it: Interp; x: number; y: number; a: number; hp: number; flags: number; swingStart: number; seen: number; walk: number; lastX: number; lastY: number }
-export interface CFootman { id: number; it: Interp; x: number; y: number; a: number; hp: number; owner: number; swingStart: number; seen: number; walk: number; lastX: number; lastY: number }
+export interface CFootman { id: number; utype: number; it: Interp; x: number; y: number; a: number; hp: number; owner: number; swingStart: number; seen: number; walk: number; lastX: number; lastY: number }
 export interface CProj { id: number; type: number; it: Interp; x: number; y: number; vx: number; vy: number; life: number; total: number; seen: number; lob: boolean }
 export interface CBuilding {
   id: number; type: string; def: BuildingDef; tx: number; ty: number; owner: number; level: number; hp: number; flags: number;
@@ -65,6 +65,12 @@ export interface MeState {
   footmen: number; smith: number; hp: number; maxHp: number; titles: string[]; dayTime: number;
   clan: { tag: string; name: string; leader: number; members: { id: number; name: string; level: number; online: boolean; nw: number }[] } | null;
   invites: { tag: string; name: string }[];
+  pop: [number, number, number, number];   // soldiers, workers wanted, housed, staffing
+  mats: Record<string, number>; techs: (string | null)[];
+  army: { units: number; queued: number; cap: number; order: string };
+  barracks: { id: number; q: string[]; left: number }[];
+  diplo: { pacts: { id: number; name: string; breakIn: number; since: number }[]; offers: { id: number; name: string }[] };
+  vis: number[][]; caravans: number;
 }
 
 export interface MiniState {
@@ -116,6 +122,8 @@ export class GameState {
 
   friendly(a: number, b: number): boolean {
     if (a === b) return true;
+    const pacts = this.me?.diplo?.pacts;
+    if (pacts && (a === this.myId || b === this.myId)) { const o = a === this.myId ? b : a; if (pacts.some(p => p.id === o)) return true; }
     const A = this.infos.get(a), B = this.infos.get(b);
     return !!(A && B && A.clan && A.clan === B.clan);
   }
@@ -196,10 +204,10 @@ export class GameState {
 
     const seenF = new Set<number>();
     for (const t of msg.f as number[][]) {
-      const [id, x, y, a100, hp, owner, swingAge] = t;
+      const [id, x, y, a100, hp, owner, swingAge, utype] = t;
       seenF.add(id);
       let f = this.footmen.get(id);
-      if (!f) { f = { id, it: new Interp(), x, y, a: a100 / 100, hp, owner, swingStart: -99, seen: tm, walk: 0, lastX: x, lastY: y }; this.footmen.set(id, f); }
+      if (!f) { f = { id, utype: utype || 0, it: new Interp(), x, y, a: a100 / 100, hp, owner, swingStart: -99, seen: tm, walk: 0, lastX: x, lastY: y }; this.footmen.set(id, f); }
       f.it.push(tm, x, y, a100 / 100);
       f.hp = hp; f.seen = tm;
       if (swingAge < 999) { const s = tm - swingAge / 100; if (Math.abs(s - f.swingStart) > 0.05) f.swingStart = s; }
