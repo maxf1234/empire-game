@@ -1,6 +1,6 @@
 import {
   BUILDINGS, BUILDING_BY_ID, BuildingDef, RES, RES_INFO, WEAPONS, WEAPON_BY_ID, ARMORS, ARMOR_BY_ID, ABILITIES, ABILITY_BY_ID,
-  CLASSES, CONSUMABLES, Cost, canAfford, costString, upgradeCost, levelMult, hpMult, keepRadius, ruleMatches, scaleCost,
+  CLASSES, CONSUMABLES, Cost, canAfford, costString, upgradeCost, levelMult, hpMult, keepRadius, outpostRadius, maxOutposts, ruleMatches, scaleCost, FORGE_MAX, FORGE_NAMES, FORGE_BONUS, forgeCost,
   CLASS_BY_ID, MONSTERS, PLAYER_COLORS, Res,
 } from '../../shared/defs';
 import { TILE, CLAN_COST, MAX_CLAN, SAFE_RADIUS_TILES, MAX_BUILDING_LEVEL } from '../../shared/constants';
@@ -28,7 +28,7 @@ export function fmt(n: number): string {
 function fmtRate(n: number): string { const s = Math.abs(n) >= 10 ? n.toFixed(0) : n.toFixed(1); return (n >= 0 ? '+' : '') + s; }
 function mmss(s: number) { s = Math.max(0, Math.floor(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
 
-export type PanelKind = 'build' | 'shop' | 'clan' | 'help' | 'ranks' | 'building' | null;
+export type PanelKind = 'build' | 'shop' | 'clan' | 'help' | 'ranks' | 'building' | 'account' | 'forge' | null;
 
 export class UI {
   panel: PanelKind = null;
@@ -52,6 +52,7 @@ export class UI {
     $('menu-clan').onclick = () => this.toggle('clan');
     $('menu-ranks').onclick = () => this.toggle('ranks');
     $('menu-help').onclick = () => this.toggle('help');
+    $('menu-account').onclick = () => this.toggle('account');
     $('menu-map').onclick = () => this.toggleBigMap();
     $('menu-sound').onclick = () => { audio.toggleMute(); this.updateSoundBtn(); };
     $('menu-music').onclick = () => { audio.toggleMusic(); this.updateSoundBtn(); };
@@ -181,14 +182,15 @@ export class UI {
 
     // weapons
     const wb = $('weapons');
-    const wkey = me.weapons.join(',') + '|' + me.weapon;
+    const wkey = me.weapons.join(',') + '|' + me.weapon + '|' + JSON.stringify(me.forge || {});
     if (wb.dataset.k !== wkey) {
       wb.dataset.k = wkey;
       wb.innerHTML = '';
       me.weapons.forEach((id, i) => {
         const w = WEAPON_BY_ID[id];
-        const b = el('div', 'slot weapon' + (id === me.weapon ? ' active' : ''), `<span class="key">${i + 1}</span><span class="wi">${weaponIcon(id)}</span>`);
-        b.title = `${w.name}: ${w.dmg} dmg, ${(1 / w.rate).toFixed(1)}/s ${w.kind}${w.bld !== 1 ? `, x${w.bld} vs buildings` : ''}`;
+        const fl = me.forge?.[id] || 0;
+        const b = el('div', 'slot weapon' + (id === me.weapon ? ' active' : '') + (fl ? ` forged f${fl}` : ''), `<span class="key">${i + 1}</span><span class="wi">${weaponIcon(id)}</span>${fl ? `<span class="cnt">+${fl}</span>` : ''}`);
+        b.title = `${fl ? FORGE_NAMES[fl] + ' ' : ''}${w.name}${fl ? ` +${fl}` : ''}: ${Math.round(w.dmg * (1 + fl * FORGE_BONUS))} dmg, ${(1 / w.rate).toFixed(1)}/s ${w.kind}${w.bld !== 1 ? `, x${w.bld} vs buildings` : ''}`;
         b.onclick = () => conn.send({ t: 'weapon', id });
         wb.appendChild(b);
       });
@@ -339,11 +341,19 @@ export class UI {
     const st = this.st, me = st.me;
     if (!me) return;
     const scroll = body.scrollTop;
+    // keep whatever the player is typing across the periodic re-render
+    const saved = new Map<string, string>();
+    body.querySelectorAll<HTMLInputElement>('input[id]').forEach(i => saved.set(i.id, i.value));
+    const act = document.activeElement as HTMLInputElement | null;
+    const focusId = act && body.contains(act) && act.id ? act.id : '';
+    const selS = focusId ? act!.selectionStart : null, selE = focusId ? act!.selectionEnd : null;
     switch (this.panel) {
       case 'build': title.textContent = '🔨 Build'; body.innerHTML = this.buildHtml(); this.bindBuild(body); break;
       case 'shop': title.textContent = '🛒 Shop & Market'; body.innerHTML = this.shopHtml(); this.bindShop(body); break;
       case 'clan': title.textContent = '🛡️ Clan'; body.innerHTML = this.clanHtml(); this.bindClan(body); break;
       case 'help': title.textContent = '📜 How to Play'; body.innerHTML = helpHtml(); break;
+      case 'account': title.textContent = '👤 Account'; body.innerHTML = this.accountHtml(); this.bindAccount(body); break;
+      case 'forge': title.textContent = '⚒️ Forge'; body.innerHTML = this.forgeHtml(); this.bindForge(body); break;
       case 'ranks': title.textContent = '🏆 Rankings'; body.innerHTML = this.ranksHtml(); break;
       case 'building': {
         const b = st.buildings.get(this.selected);
@@ -354,6 +364,12 @@ export class UI {
         break;
       }
     }
+    for (const [id, v] of saved) { const i = body.querySelector<HTMLInputElement>('#' + id); if (i && i.type !== 'checkbox') i.value = v; }
+    if (focusId) {
+      const i = body.querySelector<HTMLInputElement>('#' + focusId);
+      if (i) { i.focus(); try { i.setSelectionRange(selS, selE); } catch { /* not a text input */ } }
+    }
+    body.querySelectorAll('input').forEach(i => i.addEventListener('keydown', e => e.stopPropagation()));
     body.scrollTop = scroll;
   }
 
@@ -425,9 +441,15 @@ export class UI {
     h += '<div class="note small">You can shop in the Royal Town or inside your own territory.</div>';
     if (this.shopTab === 'weapons') {
       h += '<div class="list">';
+      h += '<div class="note small">⚒️ The finest weapons are <b>forged at your Blacksmith</b>, where you can also temper any weapon up to <b>+5</b>. <a href="#" class="linkish" id="toforge">Open the Forge →</a></div>';
       for (const w of WEAPONS) {
         const owned = me.weapons.includes(w.id);
         const lock = me.lvl < w.level;
+        if (w.smith && !owned) {
+          h += `<div class="row"><div class="big">${weaponIcon(w.id)}</div><div class="info"><b>${w.name}</b> <span class="sub">${w.kind} · ${w.dmg} dmg · ${(1 / w.rate).toFixed(1)}/s</span><div class="ds">${w.desc}</div></div>
+            <div class="act"><button data-toforge="1">⚒️ Forge (Blacksmith Lv${w.smith})</button></div></div>`;
+          continue;
+        }
         h += `<div class="row ${owned ? 'owned' : ''}"><div class="big">${weaponIcon(w.id)}</div><div class="info"><b>${w.name}</b> <span class="sub">${w.kind} · ${w.dmg} dmg · ${(1 / w.rate).toFixed(1)}/s${w.splash ? ' · splash' : ''}${w.bld !== 1 ? ` · ×${w.bld} vs buildings` : ''}</span><div class="ds">${w.desc}</div></div>
           <div class="act">${owned ? (me.weapon === w.id ? '<span class="eq">Equipped</span>' : `<button data-wield="${w.id}">Wield</button>`) : lock ? `<span class="lk">🔒 Lv${w.level}</span>` : `<button data-buy="weapon:${w.id}">${this.costHtml(w.cost)}</button>`}</div></div>`;
       }
@@ -479,6 +501,7 @@ export class UI {
     return h;
   }
   bindShop(body: HTMLElement) {
+    body.querySelectorAll<HTMLElement>('#toforge, [data-toforge]').forEach(b => b.onclick = e => { e.preventDefault(); this.open('forge'); });
     body.querySelectorAll<HTMLElement>('[data-tab]').forEach(b => b.onclick = () => { this.shopTab = b.dataset.tab!; this.renderPanel(); });
     body.querySelectorAll<HTMLElement>('[data-buy]').forEach(b => b.onclick = () => {
       const [kind, id] = b.dataset.buy!.split(':');
@@ -570,15 +593,18 @@ export class UI {
     else if (b.def.power < 0) stats.push(`⚡ uses ${Math.round(-b.def.power * (1 + 0.25 * (b.level - 1)))}`);
     if (b.def.turret) stats.push(`🎯 ${Math.round(b.def.turret.dmg * lm)} dmg, range ${Math.round(b.def.turret.range * (1 + 0.04 * (b.level - 1)))}`);
     if (b.def.storage) stats.push(`📦 +${fmt((b.def.storage.gold || 0) * lm)} gold storage`);
-    if (b.type === 'keep') stats.push(`🗺️ territory radius ${keepRadius(b.level)} tiles`);
+    if (b.type === 'keep') stats.push(`🗺️ territory radius ${keepRadius(b.level)} tiles · ${maxOutposts(b.level)} outposts allowed`);
+    if (b.type === 'outpost') stats.push(`🚩 claims radius ${outpostRadius(b.level)} tiles${b.level < MAX_BUILDING_LEVEL ? ` (→ ${outpostRadius(b.level + 1)} next level)` : ''}`);
+    if (b.type === 'blacksmith') stats.push(`⚒️ forges weapons up to +${b.level}`);
     if (b.type === 'barracks') stats.push(`🪖 up to ${1 + b.level} footmen`);
     if (stats.length) h += `<div class="stats">${stats.join(' · ')}</div>`;
+    if (mine && b.type === 'blacksmith') h += `<button id="bforge">⚒️ Open the Forge</button>`;
     if (mine) {
       if (b.level < MAX_BUILDING_LEVEL && !((b.type === 'wall' || b.type === 'gate') && b.level >= 3)) {
         const cost = upgradeCost(b.def, b.level + 1);
         const mult = b.type === 'keep' ? 1 : 1 - CLASS_BY_ID[me.cls].buildCost;
         const needKeep = b.type !== 'keep' && b.level + 1 > (me.keep?.level || 0);
-        h += `<h3>Upgrade to level ${b.level + 1}</h3><div class="note small">+50% output, +35% health${b.type === 'keep' ? ', bigger territory, unlocks new buildings' : ''}</div>
+        h += `<h3>Upgrade to level ${b.level + 1}</h3><div class="note small">+50% output, +35% health${b.type === 'keep' ? ', bigger territory, unlocks new buildings, more outposts' : b.type === 'outpost' ? ', claims more land' : b.type === 'blacksmith' ? ', higher masterwork tiers and forged weapons' : ''}. Hotkey: hover your building and press <b>U</b>.</div>
           ${needKeep ? `<div class="lk">🔒 Requires Keep level ${b.level + 1}</div>` : `<button id="bup">${this.costHtml(cost, mult)}</button>`}`;
       }
       if (b.hp < 100) {
@@ -594,10 +620,84 @@ export class UI {
   bindBuilding(body: HTMLElement, b: CBuilding) {
     const q = (s: string) => body.querySelector<HTMLElement>(s);
     const up = q('#bup'); if (up) up.onclick = () => { conn.send({ t: 'upgrade', id: b.id }); audio.play('build'); this.dirty(); };
+    const fg = q('#bforge'); if (fg) fg.onclick = () => this.open('forge');
     const rp = q('#brep'); if (rp) rp.onclick = () => { conn.send({ t: 'repair', id: b.id }); this.dirty(); };
     const dm = q('#bdem'); if (dm) dm.onclick = () => {
       if (confirm(b.type === 'keep' ? 'Abandon your Keep? ALL your buildings will collapse.' : `Demolish this ${b.def.name}?`)) { conn.send({ t: 'demolish', id: b.id }); this.close(); }
     };
+  }
+
+  // ------------------------------------------------------------------ forge
+  forgeHtml(): string {
+    const me = this.st.me!;
+    const smith = me.smith || 0;
+    let h = smith
+      ? `<div class="note">Your Blacksmith is <b>level ${smith}</b>: it can forge weapons needing Blacksmith Lv${smith} and temper weapons up to <b>+${smith}</b>. Each temper level adds <b>+${Math.round(FORGE_BONUS * 100)}% damage</b> to that weapon. Upgrade the Blacksmith to go further.</div>`
+      : `<div class="note bad">You need a working, powered <b>Blacksmith</b> (Keep level 2) to use the forge.</div>`;
+    h += '<div class="note small">You must stand inside your own territory to forge.</div>';
+    h += '<h3>⚒️ Forge a weapon</h3><div class="list">';
+    for (const w of WEAPONS) {
+      if (!w.smith) continue;
+      const owned = me.weapons.includes(w.id);
+      const why = owned ? '' : me.lvl < w.level ? `🔒 Your level ${w.level}` : smith < w.smith ? `🔒 Blacksmith Lv${w.smith}` : '';
+      h += `<div class="row ${owned ? 'owned' : ''}"><div class="big">${weaponIcon(w.id)}</div><div class="info"><b>${w.name}</b> <span class="sub">${w.kind} · ${w.dmg} dmg · ${(1 / w.rate).toFixed(1)}/s · needs Blacksmith Lv${w.smith}</span><div class="ds">${w.desc}</div></div>
+        <div class="act">${owned ? '<span class="eq">Owned</span>' : why ? `<span class="lk">${why}</span>` : `<button data-craft="${w.id}">${this.costHtml(w.cost)}</button>`}</div></div>`;
+    }
+    h += '</div><h3>🔥 Temper your weapons</h3><div class="list">';
+    for (const id of me.weapons) {
+      const w = WEAPON_BY_ID[id];
+      const lvl = me.forge?.[id] || 0;
+      const stars = '★'.repeat(lvl) + '☆'.repeat(FORGE_MAX - lvl);
+      let act = '';
+      if (lvl >= FORGE_MAX) act = '<span class="eq">Legendary</span>';
+      else if (smith < lvl + 1) act = `<span class="lk">🔒 Blacksmith Lv${lvl + 1}</span>`;
+      else act = `<button data-temper="${id}">+${lvl + 1}: ${this.costHtml(forgeCost(w, lvl + 1))}</button>`;
+      h += `<div class="row ${lvl ? 'owned' : ''}"><div class="big">${weaponIcon(id)}</div><div class="info"><b>${lvl ? FORGE_NAMES[lvl] + ' ' : ''}${w.name}</b> <span class="sub forge-stars">${stars}</span>
+        <div class="ds">${Math.round(w.dmg * (1 + lvl * FORGE_BONUS))} damage${lvl < FORGE_MAX ? ` → ${Math.round(w.dmg * (1 + (lvl + 1) * FORGE_BONUS))}` : ''}</div></div><div class="act">${act}</div></div>`;
+    }
+    return h + '</div>';
+  }
+  bindForge(body: HTMLElement) {
+    body.querySelectorAll<HTMLElement>('[data-craft]').forEach(b => b.onclick = () => { conn.send({ t: 'forge', op: 'craft', id: b.dataset.craft }); audio.play('build'); });
+    body.querySelectorAll<HTMLElement>('[data-temper]').forEach(b => b.onclick = () => { conn.send({ t: 'forge', op: 'temper', id: b.dataset.temper }); audio.play('build'); });
+  }
+
+  // ------------------------------------------------------------------ account
+  account: { name: string; email: string; verified: boolean; created: number; mail: boolean; pending: string | null } | null = null;
+  acctStep: string | null = null;
+  accountHtml(): string {
+    const a = this.account;
+    if (!a) { conn.send({ t: 'acct', op: 'info' }); return '<div class="note small">Loading…</div>'; }
+    let h = `<div class="acct-grid">
+      <div class="k">Lord</div><div><b>${esc(a.name)}</b></div>
+      <div class="k">Email</div><div>${a.email ? `${esc(a.email)} ${a.verified ? '<span class="verified">✓ verified</span>' : '<span class="unverified">not verified</span>'}` : '<span class="unverified">none — add one to recover your account</span>'}</div>
+      <div class="k">Founded</div><div>${new Date(a.created).toLocaleDateString()}</div>
+    </div>`;
+    if (this.acctStep === 'confirmEmail' || a.pending) {
+      h += `<h3>Confirm ${esc(a.pending || '')}</h3><div class="note small">Enter the 6-digit code we emailed you.</div>
+        <div class="form"><input id="acode" placeholder="123456" maxlength="6" inputmode="numeric"><button id="acodego">Confirm</button></div>`;
+    }
+    h += `<h3>${a.email ? 'Change email' : 'Add email'}</h3>
+      <div class="form"><input id="aemail" type="email" placeholder="you@example.com" maxlength="254"><button id="aemailgo">${a.mail ? 'Send code' : 'Save'}</button></div>
+      <h3>Change password</h3>
+      <div class="form"><input id="aold" type="password" placeholder="Current password"><input id="anew" type="password" placeholder="New password (8+)"><button id="apassgo">Change</button></div>
+      <h3>&nbsp;</h3>
+      <button id="alogout">Sign out</button> <button id="alogoutall" class="danger">Sign out everywhere</button>`;
+    return h;
+  }
+  bindAccount(body: HTMLElement) {
+    if (!this.account) return;
+    const q = <T extends HTMLElement = HTMLInputElement>(s: string) => body.querySelector<T>(s);
+    const v = (s: string) => q(s)?.value.trim() || '';
+    q('#aemailgo')!.onclick = () => conn.send({ t: 'acct', op: 'setEmail', email: v('#aemail') });
+    q('#apassgo')!.onclick = () => {
+      if (v('#anew').length < 8) return this.toast('Password must be at least 8 characters', 'bad');
+      conn.send({ t: 'acct', op: 'changePass', old: q('#aold')!.value, pass: q('#anew')!.value });
+      q('#aold')!.value = ''; q('#anew')!.value = '';
+    };
+    const cg = q('#acodego'); if (cg) cg.onclick = () => conn.send({ t: 'acct', op: 'confirmEmail', code: v('#acode') });
+    q('#alogout')!.onclick = () => conn.send({ t: 'acct', op: 'logout' });
+    q('#alogoutall')!.onclick = () => { if (confirm('Sign out on every device?')) conn.send({ t: 'acct', op: 'logout', all: true }); };
   }
 
   yieldFor(def: BuildingDef, tx: number, ty: number): number {
@@ -631,14 +731,23 @@ export class UI {
         }
         if (hostile) return fail('Enemy territory');
         if (!mineOk) return fail('Outside your territory');
+        if (def.id === 'outpost' && !st.mini.keeps.some(([kx, ky, r, owner]) => owner === st.myId && Math.hypot(X + 0.5 - kx / TILE, Y + 0.5 - ky / TILE) <= r))
+          return fail('Outposts must be on your own land');
       }
     }
     if (def.id === 'keep' && st.mini) {
       const cx = tx + 1.5, cy = ty + 1.5;
       for (const [kx, ky, r] of st.mini.keeps) if (Math.hypot(cx - kx / TILE, cy - ky / TILE) < keepRadius(1) + r) return fail('Too close to another domain');
     }
+    if (def.id === 'outpost' && st.mini && me.keep) {
+      if ((me.counts.outpost || 0) >= maxOutposts(me.keep.level)) return fail(`Keep Lv${me.keep.level} allows ${maxOutposts(me.keep.level)} outposts`);
+      const cx = tx + def.w / 2, cy = ty + def.h / 2;
+      for (const [kx, ky, r, owner] of st.mini.keeps)
+        if (!st.friendly(owner, st.myId) && Math.hypot(cx - kx / TILE, cy - ky / TILE) < (outpostRadius(1) + r) * 0.85) return fail('Too close to another domain');
+    }
     let info = '';
-    if (def.rule && def.rule !== 'farm') {
+    if (def.id === 'outpost') info = `🚩 claims ${outpostRadius(1)} tiles around it`;
+    else if (def.rule && def.rule !== 'farm') {
       const y = this.yieldFor(def, tx, ty);
       if (def.ruleMin && y < def.ruleMin) return fail(`Needs ${def.ruleMin}+ ${def.rule} nearby (found ${y})`);
       if (def.prod) info = RES.filter(k => def.prod![k]).map(k => `${RES_INFO[k].icon} +${(def.prod![k]! * y).toFixed(1)}/s`).join(' ');
@@ -654,7 +763,7 @@ export class UI {
 }
 
 export function weaponIcon(id: string): string {
-  return ({ sword: '🗡️', wand: '🪄', bow: '🏹', axe: '🪓', crossbow: '🎯', firestaff: '🔥', warhammer: '🔨' } as Record<string, string>)[id] || '⚔️';
+  return ({ sword: '🗡️', wand: '🪄', bow: '🏹', axe: '🪓', crossbow: '🎯', firestaff: '🔥', warhammer: '🔨', runeblade: '⚔️', stormbow: '⚡' } as Record<string, string>)[id] || '⚔️';
 }
 
 function helpHtml(): string {
@@ -663,11 +772,14 @@ function helpHtml(): string {
   <table>
   <tr><td><b>WASD</b></td><td>Move</td></tr>
   <tr><td><b>Mouse / Left click</b></td><td>Aim / attack (hold)</td></tr>
-  <tr><td><b>1-7</b></td><td>Switch weapon</td></tr>
+  <tr><td><b>1-9</b></td><td>Switch weapon</td></tr>
   <tr><td><b>Q E R F</b></td><td>Abilities (cast at cursor)</td></tr>
   <tr><td><b>Z / X</b></td><td>Drink potion / throw fire bomb</td></tr>
   <tr><td><b>B</b></td><td>Build menu</td></tr>
-  <tr><td><b>Right click</b></td><td>Inspect a building</td></tr>
+  <tr><td><b>Right click</b></td><td>Manage a building (upgrade, repair, demolish)</td></tr>
+  <tr><td><b>U</b></td><td>Upgrade the building under your cursor</td></tr>
+  <tr><td><b>G</b></td><td>Forge: craft &amp; temper weapons (needs a Blacksmith)</td></tr>
+  <tr><td><b>T</b> (hold)</td><td>Show territory borders</td></tr>
   <tr><td><b>V</b></td><td>Shop, trade &amp; bounties</td></tr>
   <tr><td><b>C</b></td><td>Clan</td></tr>
   <tr><td><b>Tab</b> / <b>M</b></td><td>Rankings / world map</td></tr>
@@ -676,6 +788,11 @@ function helpHtml(): string {
   </table>
   <h3>The Realm</h3>
   <p>You earn a steady trickle of gold while in the realm. Found a <b>Keep</b> outside the Royal Town — it claims land around it. Inside your territory, build an economy: farms, lumber mills near forests, quarries near hills, mines on ore veins. Most buildings need <b>⚡ power</b> from windmills, watermills or mana shrines — knock out an enemy's power and their whole empire slows down.</p>
+  <h3>Growing your Domain</h3>
+  <p><b>Upgrade</b> any building (right-click it, or hover and press <b>U</b>) for +50% output and +35% health. Buildings can't exceed your Keep's level, so upgrade the Keep first: it widens your territory, unlocks buildings and allows more outposts.</p>
+  <p><b>Outposts</b> 🚩 push your borders outward: build one near the edge of your land and it claims a new circle around itself. Chain them toward gold veins, crystal or rivers. Each Keep level allows one more outpost, and if an outpost falls, its land goes with it.</p>
+  <h3>The Forge</h3>
+  <p>Build a <b>Blacksmith</b> and press <b>G</b>. Forge weapons the shop doesn't sell (Crossbow, Fire Staff, Warhammer, the life-stealing <b>Runeblade</b>, the chain-lightning <b>Stormbow</b>) and temper any weapon from +1 up to <b>+5 Legendary</b> (+10% damage per level). Higher tiers need a higher-level Blacksmith.</p>
   <p>Everything you own sits in a persistent world that runs 24/7, even while you're offline. Defend it with towers, walls, footmen and allies.</p>
   <h3>Death &amp; Plunder</h3>
   <p>When a player kills you, they take <b>20%</b> of everything you hold plus 20% of the value of your empire — and <b>all your buildings burn</b>. Destroying a Keep also collapses its entire empire. New and respawned players get a 5-minute shield that breaks if they attack.</p>

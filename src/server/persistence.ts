@@ -37,6 +37,9 @@ export function load(file: string): World | null {
     const acc: Account = { ...raw, res, rt: newRuntime() };
     acc.slots = acc.slots || [null, null, null, null];
     acc.titles = acc.titles || [];
+    acc.email = typeof acc.email === 'string' ? acc.email : '';
+    acc.emailVerified = !!acc.emailVerified;
+    acc.forge = acc.forge && typeof acc.forge === 'object' ? acc.forge : {};
     w.registerAccount(acc);
   }
   w.R = Math.max(data.R || 0, w.R);

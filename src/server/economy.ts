@@ -7,6 +7,9 @@ import {
 import type { World } from './world';
 import type { Account } from './types';
 
+/** Global pace of the economy (production and upkeep). 1 = default; 0.5 = everything takes twice as long. */
+export const ECONOMY_SPEED = Math.max(0.05, Math.min(10, Number(process.env.ECONOMY_SPEED) || 1));
+
 const BASE_CAPS: Res = { gold: 1000, wood: 300, stone: 300, food: 300, iron: 150, crystal: 80 };
 
 export function upkeepFor(n: number): number {
@@ -62,11 +65,11 @@ export function economyTick(w: World) {
     const online = w.players.has(acc.id);
     if (online) income.gold += 1; // the steady trickle every citizen earns while present in the realm
 
-    let mult = (1 + CLASS_BY_ID[acc.cls].income) * wealthDamping(rt.nw);
+    let mult = (1 + CLASS_BY_ID[acc.cls].income) * wealthDamping(rt.nw) * ECONOMY_SPEED;
     if (w.revolt && w.revolt.target === acc.id) mult *= 0.75;
     for (const k of RES) income[k] *= mult;
 
-    const upkeep = upkeepFor(nBld);
+    const upkeep = upkeepFor(nBld) * ECONOMY_SPEED;
     for (const k of RES) {
       if (income[k] > 0 && acc.res[k] < caps[k]) acc.res[k] = Math.min(caps[k], acc.res[k] + income[k]);
     }

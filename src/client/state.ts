@@ -58,7 +58,7 @@ export interface CBuilding {
 export interface MeState {
   res: Record<string, number>; caps: Record<string, number>; inc: Record<string, number>; upk: number;
   pow: [number, number]; eff: number; xp: number; lvl: number; xpCur: number; xpNext: number;
-  weapons: string[]; weapon: string; armor: string; abilities: string[]; slots: (string | null)[]; cds: Record<string, number>;
+  weapons: string[]; weapon: string; forge: Record<string, number>; armor: string; abilities: string[]; slots: (string | null)[]; cds: Record<string, number>;
   potions: number; bombs: number; shield: number; keep: { id: number; tx: number; ty: number; level: number; r: number } | null;
   nw: number; rank: number; bounty: number; royal: number; cls: string; kills: number; deaths: number; dead: number;
   spd: number; recall: number; blackout: number; counts: Record<string, number>; nb: number; traitor: number;

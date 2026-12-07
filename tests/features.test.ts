@@ -1,0 +1,116 @@
+import { test } from 'node:test';
+import assert from 'node:assert';
+import { World } from '../src/server/world';
+import { validatePlacement, placeBuilding } from '../src/server/buildings';
+import { forgeWeapon, buy } from '../src/server/shop';
+import { economyTick } from '../src/server/economy';
+import { Auth, hashPass, checkPass, validEmail, passError } from '../src/server/auth';
+import { BUILDING_BY_ID, outpostRadius, keepRadius, WEAPON_BY_ID } from '../src/shared/defs';
+import { TILE } from '../src/shared/constants';
+import type { Account } from '../src/server/types';
+
+function rich(acc: Account) { for (const k of Object.keys(acc.res) as (keyof typeof acc.res)[]) acc.res[k] = 1e6; acc.level = 20; }
+
+/** Find a spot where `type` may be placed for `acc`, scanning outward from (cx, cy). */
+function site(w: World, acc: Account, type: string, cx: number, cy: number, rMin: number, rMax: number): [number, number] | null {
+  const def = BUILDING_BY_ID[type];
+  for (let r = rMin; r <= rMax; r++)
+    for (let i = 0; i < 64; i++) {
+      const a = (i / 64) * Math.PI * 2;
+      const tx = Math.round(cx + Math.cos(a) * r), ty = Math.round(cy + Math.sin(a) * r);
+      if (!validatePlacement(w, acc, def, tx, ty)) return [tx, ty];
+    }
+  return null;
+}
+
+function setup() {
+  const w = new World(1337);
+  for (let i = 0; i < 40; i++) w.createAccount('filler' + i, 'x', 'x', '', 'knight', '');  // grow the world
+  const acc = w.createAccount('Tester', 'x', 'x', '', 'builder', '');
+  rich(acc);
+  const ks = site(w, acc, 'keep', 0, 0, 20, 120)!;
+  assert.ok(ks, 'found a keep site');
+  assert.strictEqual(placeBuilding(w, acc, 'keep', ks[0], ks[1]), null);
+  rich(acc);
+  for (const b of w.buildings.values()) b.buildEnd = 0;
+  return { w, acc, keep: acc.rt.keep! };
+}
+
+test('outposts extend territory beyond the keep', () => {
+  const { w, acc, keep } = setup();
+  const [kx, ky] = [keep.tx + 1.5, keep.ty + 1.5];
+  const R = keepRadius(1);
+  // a tile just outside the keep's land
+  let probe: [number, number] | null = null;
+  for (let i = 0; i < 64 && !probe; i++) {
+    const a = (i / 64) * Math.PI * 2;
+    const tx = Math.floor(kx + Math.cos(a) * (R + 4)), ty = Math.floor(ky + Math.sin(a) * (R + 4));
+    if (w.terrain.buildable(tx, ty)) probe = [tx, ty];
+  }
+  assert.ok(probe);
+  assert.ok(!w.inTerritoryOf(probe![0], probe![1], acc.id), 'probe starts outside territory');
+  const os = site(w, acc, 'outpost', kx, ky, R - 3, R - 1);
+  assert.ok(os, 'found an outpost site near the border');
+  assert.strictEqual(placeBuilding(w, acc, 'outpost', os![0], os![1]), null);
+  const op = [...w.claims].find(b => b.type === 'outpost')!;
+  const [ox, oy, orr] = w.claimOf(op);
+  assert.strictEqual(orr, outpostRadius(1));
+  assert.ok(Math.hypot(ox - kx, oy - ky) + orr > R + 2, 'outpost reaches beyond the keep radius');
+  // outposts may not be placed outside own territory
+  const far = validatePlacement(w, acc, BUILDING_BY_ID.outpost, Math.round(kx + 60), Math.round(ky));
+  assert.ok(far, 'outpost outside territory is rejected');
+  // cap: keep level 1 allows 2
+  placeBuilding(w, acc, 'outpost', ...(site(w, acc, 'outpost', kx, ky, 2, R - 1) || [0, 0]) as [number, number]);
+  rich(acc);
+  const third = site(w, acc, 'outpost', kx, ky, 2, R + 6);
+  assert.strictEqual(third, null, 'third outpost blocked at keep level 1');
+  // destroying the outpost removes its claim
+  w.removeBuilding(op);
+  assert.ok(![...w.claims].includes(op));
+});
+
+test('forge crafts blacksmith weapons and tempers them', () => {
+  const { w, acc, keep } = setup();
+  w.spawnPlayer(acc, null as any);
+  const p = w.players.get(acc.id)!;
+  p.x = (keep.tx + 1.5) * TILE; p.y = (keep.ty + 4.5) * TILE;
+  assert.match(forgeWeapon(w, acc, 'craft', 'crossbow')!, /Blacksmith/);
+  assert.match(buy(w, acc, 'weapon', 'crossbow')!, /forged/);
+  keep.level = 4;
+  const bs = site(w, acc, 'blacksmith', keep.tx + 1.5, keep.ty + 1.5, 3, 12)!;
+  assert.strictEqual(placeBuilding(w, acc, 'blacksmith', bs[0], bs[1]), null);
+  rich(acc);
+  const b = [...w.buildings.values()].find(x => x.type === 'blacksmith')!;
+  b.buildEnd = 0; b.level = 2;
+  economyTick(w);
+  assert.strictEqual(acc.rt.smith, 2);
+  assert.strictEqual(forgeWeapon(w, acc, 'craft', 'crossbow'), null);
+  assert.ok(acc.weapons.includes('crossbow'));
+  assert.match(forgeWeapon(w, acc, 'craft', 'runeblade')!, /level 3 Blacksmith/);
+  assert.strictEqual(forgeWeapon(w, acc, 'temper', 'crossbow'), null);
+  assert.strictEqual(forgeWeapon(w, acc, 'temper', 'crossbow'), null);
+  assert.match(forgeWeapon(w, acc, 'temper', 'crossbow')!, /level 3 Blacksmith/);
+  assert.strictEqual(acc.forge.crossbow, 2);
+  assert.ok(WEAPON_BY_ID.stormbow.chain === 2);
+});
+
+test('account helpers', async () => {
+  assert.ok(validEmail('lord@castle.org'));
+  assert.ok(!validEmail('nope@'));
+  assert.ok(!validEmail('a b@c.de'));
+  assert.ok(passError('short'));
+  assert.ok(!passError('a-decent-pass'));
+  const w = new World(1);
+  const acc = w.createAccount('Lord', '', 'salt1', '', 'knight', '');
+  acc.passHash = await hashPass('correct horse', 'salt1');
+  assert.ok(await checkPass(acc, 'correct horse'));
+  assert.ok(!(await checkPass(acc, 'wrong horse')));
+  const auth = new Auth(w);
+  w.setEmail(acc, 'lord@castle.org', false);
+  assert.ok(auth.emailTaken('lord@castle.org'));
+  assert.strictEqual(w.byEmail.get('lord@castle.org'), acc);
+  // verify flow with a known code
+  const reg = await auth.startRegistration('1.2.3.4', 'new@castle.org', 'Newbie', 'h', 's', 'knight', '#ffffff');
+  assert.strictEqual(reg, null);
+  assert.strictEqual(auth.verifyRegistration('new@castle.org', '000000x'), 'Wrong code');
+});

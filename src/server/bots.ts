@@ -3,12 +3,12 @@
 import { TILE, PLAYER_RADIUS, SAFE_RADIUS_TILES } from '../shared/constants';
 import {
   BUILDING_BY_ID, CLASSES, WEAPON_BY_ID, WEAPONS, ARMORS, ARMOR_BY_ID, ABILITY_BY_ID, canAfford, upgradeCost,
-  keepRadius, PLAYER_COLORS, RES,
+  keepRadius, PLAYER_COLORS, RES, forgeCost,
 } from '../shared/defs';
 import type { World } from './world';
 import type { Player, BotBrain, Account, Building } from './types';
 import { validatePlacement, placeBuilding, upgradeBuilding, repairBuilding, countType, computeYield } from './buildings';
-import { buy, switchWeapon, trade } from './shop';
+import { buy, switchWeapon, trade, forgeWeapon } from './shop';
 import { useAbility } from './abilities';
 import { usePotion } from './combat';
 
@@ -19,9 +19,9 @@ const TITLE = ['Sir', 'Lady', 'Lord', 'Baron', 'Dame', 'Count', 'Duke', 'Earl'];
 // Build plan: [type, desired count]. Bots walk this list and build the first unmet, affordable item.
 const PLAN: [string, number][] = [
   ['farm', 1], ['lumbermill', 1], ['windmill', 1], ['quarry', 1], ['archertower', 1], ['farm', 2], ['goldmine', 1],
-  ['treasury', 1], ['windmill', 2], ['market', 1], ['lumbermill', 2], ['archertower', 2], ['ironmine', 1],
+  ['treasury', 1], ['outpost', 1], ['windmill', 2], ['market', 1], ['lumbermill', 2], ['archertower', 2], ['ironmine', 1],
   ['blacksmith', 1], ['watermill', 1], ['barracks', 1], ['windmill', 3], ['cannontower', 1], ['quarry', 2],
-  ['temple', 1], ['goldmine', 2], ['crystalmine', 1], ['manashrine', 1], ['magetower', 1], ['treasury', 2],
+  ['temple', 1], ['outpost', 2], ['goldmine', 2], ['crystalmine', 1], ['manashrine', 1], ['magetower', 1], ['treasury', 2],
   ['archertower', 4], ['cannontower', 2], ['trebuchet', 1], ['farm', 4], ['market', 2], ['watchtower', 2],
 ];
 
@@ -130,7 +130,8 @@ function shopping(w: World, p: Player) {
   const acc = p.acc;
   for (const wd of WEAPONS) {
     if (!acc.weapons.includes(wd.id) && acc.level >= wd.level && canAfford(acc.res, wd.cost, 2.5)) {
-      buy(w, acc, 'weapon', wd.id);
+      if (wd.smith) { if (acc.rt.smith >= wd.smith) forgeWeapon(w, acc, 'craft', wd.id); }
+      else buy(w, acc, 'weapon', wd.id);
       break;
     }
   }
@@ -138,6 +139,8 @@ function shopping(w: World, p: Player) {
   let best = acc.weapon, bestDps = 0;
   for (const id of acc.weapons) { const wd = WEAPON_BY_ID[id]; const dps = wd.dmg / wd.rate; if (dps > bestDps) { bestDps = dps; best = id; } }
   if (best !== acc.weapon) switchWeapon(w, acc, best);
+  const lvl = acc.forge[acc.weapon] || 0;
+  if (lvl < acc.rt.smith && canAfford(acc.res, forgeCost(WEAPON_BY_ID[acc.weapon], lvl + 1), 3)) forgeWeapon(w, acc, 'temper', acc.weapon);
   const ai = ARMORS.indexOf(ARMOR_BY_ID[acc.armor]);
   const next = ARMORS[ai + 1];
   if (next && acc.level >= next.level && canAfford(acc.res, next.cost, 2)) buy(w, acc, 'armor', next.id);

@@ -3,7 +3,7 @@ import {
   TILE, DT, SAFE_RADIUS_TILES, BASE_HP, PLAYER_SPEED, PLAYER_RADIUS, SPAWN_SHIELD, worldRadiusTiles, levelForXp,
 } from '../shared/constants';
 import {
-  BUILDING_BY_ID, CLASS_BY_ID, ARMOR_BY_ID, emptyRes, Res, RES, BuildingDef, PLAYER_COLORS,
+  BUILDING_BY_ID, CLASS_BY_ID, ARMOR_BY_ID, emptyRes, Res, RES, BuildingDef, PLAYER_COLORS, claimRadius,
 } from '../shared/defs';
 import { TILE_INFO } from '../shared/terrain';
 import { E, LeaderEntry } from '../shared/protocol';
@@ -31,6 +31,7 @@ export class World {
   accounts = new Map<number, Account>();
   byName = new Map<string, Account>();
   byToken = new Map<string, Account>();
+  byEmail = new Map<string, Account>();
   players = new Map<number, Player>();
   monsters = new Map<number, Monster>();
   footmen = new Map<number, Footman>();
@@ -51,6 +52,7 @@ export class World {
   revoltReadyAt = 0;
   meteors: { x: number; y: number; at: number; src: Source; dmg: number }[] = [];
   keeps = new Set<Building>();
+  claims = new Set<Building>();   // keeps + outposts: everything that claims territory
 
   // hooks wired up by the network layer
   sendTo: (accId: number, msg: unknown) => void = () => {};
@@ -130,12 +132,12 @@ export class World {
     const res = emptyRes();
     res.gold = 250; res.wood = 80; res.stone = 40; res.food = 40;
     const acc: Account = {
-      id: this.id(), name, nameLower: name.toLowerCase(), passHash, salt, token, cls, color, res,
+      id: this.id(), name, nameLower: name.toLowerCase(), email: '', emailVerified: false, passHash, salt, token, cls, color, res,
       weapons: [CLASS_BY_ID[cls].weapon], weapon: CLASS_BY_ID[cls].weapon, armor: 'none',
       abilities: ['dash'], slots: ['dash', null, null, null], potions: 2, bombs: 0,
       xp: 0, level: 1, kills: 0, deaths: 0, clan: null, x: 0, y: 0, inWorld: false, bounty: 0,
       created: Date.now(), lastSeen: Date.now(), bot, titles: [], traitorUntil: 0, shieldLeft: SPAWN_SHIELD,
-      bestNW: 0, destroyed: 0, rt: newRuntime(),
+      bestNW: 0, destroyed: 0, forge: {}, rt: newRuntime(),
     };
     this.registerAccount(acc);
     this.updateRadius();
@@ -146,6 +148,21 @@ export class World {
     this.accounts.set(acc.id, acc);
     this.byName.set(acc.nameLower, acc);
     if (acc.token) this.byToken.set(acc.token, acc);
+    if (acc.email) this.byEmail.set(acc.email, acc);
+  }
+
+  setEmail(acc: Account, email: string, verified: boolean) {
+    if (acc.email && this.byEmail.get(acc.email) === acc) this.byEmail.delete(acc.email);
+    acc.email = email;
+    acc.emailVerified = verified;
+    if (email) this.byEmail.set(email, acc);
+  }
+
+  /** Replace the session token (invalidates every other logged-in session). */
+  setToken(acc: Account, token: string) {
+    if (acc.token) this.byToken.delete(acc.token);
+    acc.token = token;
+    if (token) this.byToken.set(token, acc);
   }
 
   maxHp(acc: Account): number {
@@ -240,6 +257,7 @@ export class World {
       acc.rt.bids.add(b.id);
       if (b.type === 'keep') { acc.rt.keep = b; this.keeps.add(b); }
     }
+    if (b.type === 'keep' || b.type === 'outpost') this.claims.add(b);
   }
 
   removeBuilding(b: Building) {
@@ -258,6 +276,7 @@ export class World {
       if (acc.rt.keep === b) acc.rt.keep = null;
     }
     this.keeps.delete(b);
+    this.claims.delete(b);
   }
 
   buildingsInRect(x0: number, y0: number, x1: number, y1: number, out: Building[] = []): Building[] {
@@ -280,30 +299,42 @@ export class World {
     return [(b.tx + b.def.w / 2) * TILE, (b.ty + b.def.h / 2) * TILE];
   }
 
-  /** Which account's territory covers this tile (nearest keep whose radius covers it). */
+  /** Centre (in tiles) and radius of a territory claim. */
+  claimOf(b: Building): [number, number, number] {
+    return [b.tx + b.def.w / 2, b.ty + b.def.h / 2, claimRadius(b.type, b.level)];
+  }
+
+  /** Which account's territory covers this tile (the claim whose edge is farthest away wins). */
   territoryOwner(tx: number, ty: number): number {
-    let best = 0, bestD = Infinity;
-    for (const k of this.keeps) {
-      const kx = k.tx + 1.5, ky = k.ty + 1.5;
-      const d = Math.hypot(tx + 0.5 - kx, ty + 0.5 - ky);
-      const r = 10 + 3 * (k.level - 1);
-      if (d <= r && d < bestD) { bestD = d; best = k.owner; }
+    let best = 0, bestM = -Infinity;
+    for (const k of this.claims) {
+      const [cx, cy, r] = this.claimOf(k);
+      const m = r - Math.hypot(tx + 0.5 - cx, ty + 0.5 - cy);
+      if (m >= 0 && m > bestM) { bestM = m; best = k.owner; }
     }
     return best;
   }
   inTerritoryOf(tx: number, ty: number, accId: number): boolean {
-    for (const k of this.keeps) {
+    for (const k of this.claims) {
       if (k.owner !== accId) continue;
-      const d = Math.hypot(tx + 0.5 - (k.tx + 1.5), ty + 0.5 - (k.ty + 1.5));
-      if (d <= 10 + 3 * (k.level - 1)) return true;
+      const [cx, cy, r] = this.claimOf(k);
+      if (Math.hypot(tx + 0.5 - cx, ty + 0.5 - cy) <= r) return true;
     }
     return false;
   }
   inHostileTerritory(tx: number, ty: number, accId: number): boolean {
-    for (const k of this.keeps) {
+    for (const k of this.claims) {
       if (this.friendly(k.owner, accId)) continue;
-      const d = Math.hypot(tx + 0.5 - (k.tx + 1.5), ty + 0.5 - (k.ty + 1.5));
-      if (d <= 10 + 3 * (k.level - 1)) return true;
+      const [cx, cy, r] = this.claimOf(k);
+      if (Math.hypot(tx + 0.5 - cx, ty + 0.5 - cy) <= r) return true;
+    }
+    return false;
+  }
+  inFriendlyTerritory(tx: number, ty: number, acc: Account): boolean {
+    for (const k of this.claims) {
+      if (k.owner === acc.id || !this.friendly(k.owner, acc.id)) continue;
+      const [cx, cy, r] = this.claimOf(k);
+      if (Math.hypot(tx + 0.5 - cx, ty + 0.5 - cy) <= r) return true;
     }
     return false;
   }

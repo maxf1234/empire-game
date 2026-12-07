@@ -1,12 +1,13 @@
 import { DT, PLAYER_SPEED, PLAYER_RADIUS, TILE, keysToVector, F_DEAD, SAFE_RADIUS_TILES } from '../shared/constants';
-import { BUILDING_BY_ID, CLASSES, PLAYER_COLORS } from '../shared/defs';
+import { BUILDING_BY_ID } from '../shared/defs';
 import { TILE_INFO } from '../shared/terrain';
 import { moveCircle } from '../shared/physics';
 import { state } from './state';
 import { conn } from './net';
 import { Input } from './input';
 import { Renderer, ViewState } from './render/renderer';
-import { UI, classCardsHtml, colorSwatchesHtml } from './ui/hud';
+import { UI } from './ui/hud';
+import { initAuth, logout } from './auth';
 import { processEvents } from './events';
 import { audio } from './audio';
 
@@ -17,38 +18,11 @@ const renderer = new Renderer(canvas, state);
 const ui = new UI(state);
 
 // ------------------------------------------------------------------ login screen
-let selCls = localStorage.getItem('empire.cls') || 'knight';
-let selCol = localStorage.getItem('empire.color') || PLAYER_COLORS[Math.floor(Math.random() * 16)];
 let inGame = false;
+initAuth();
 
-function renderLogin() {
-  $('classes').innerHTML = classCardsHtml(selCls);
-  $('colors').innerHTML = colorSwatchesHtml(selCol);
-  $('classes').querySelectorAll<HTMLElement>('[data-cls]').forEach(c => c.onclick = () => { selCls = c.dataset.cls!; renderLogin(); });
-  $('colors').querySelectorAll<HTMLElement>('[data-col]').forEach(c => c.onclick = () => { selCol = c.dataset.col!; renderLogin(); });
-}
-$<HTMLInputElement>('lname').value = localStorage.getItem('empire.name') || '';
-renderLogin();
-
-function doLogin(useToken: boolean) {
-  audio.init();
-  const name = $<HTMLInputElement>('lname').value.trim();
-  const pass = $<HTMLInputElement>('lpass').value;
-  localStorage.setItem('empire.name', name);
-  localStorage.setItem('empire.cls', selCls);
-  localStorage.setItem('empire.color', selCol);
-  const token = useToken ? localStorage.getItem('empire.token') || undefined : undefined;
-  conn.send({ t: 'login', name, pass, cls: selCls, color: selCol, token });
-  $('lerr').textContent = 'Entering the realm…';
-}
-$('play').onclick = () => doLogin(!$<HTMLInputElement>('lpass').value);
-$('lpass').addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(false); });
-$('lname').addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(!$<HTMLInputElement>('lpass').value); });
-
-conn.on('loginErr', m => { $('lerr').textContent = m.text; });
-conn.on('kicked', m => { alert(m.text); location.reload(); });
+conn.on('kicked', m => { if (m.logout) return logout(); inGame = false; alert(m.text); location.reload(); });
 conn.on('welcome', m => {
-  localStorage.setItem('empire.token', m.token);
   state.init(m.id, m.seed, m.R, m.name);
   renderer.terrain.clear();
   pred.x = pred.prevX = m.x; pred.y = pred.prevY = m.y;
@@ -58,6 +32,7 @@ conn.on('welcome', m => {
   $('login').classList.add('hidden');
   $('hud').classList.remove('hidden');
   if (m.isNew) setTimeout(() => ui.open('help'), 600);
+  else if (m.needsEmail) setTimeout(() => { ui.open('account'); ui.toast('🔐 Secure your lord: add an email so you can recover your account.', 'info'); }, 900);
 });
 conn.on('s', m => {
   state.applySnapshot(m, e => state.events.push(e));
@@ -76,18 +51,12 @@ conn.on('mini', m => {
   if (m.R !== state.R) { state.R = m.R; state.terrain.setRadius(m.R); }
 });
 conn.on('chat', m => ui.chat(m));
+conn.on('account', m => { ui.account = m; if (!m.pending) ui.acctStep = null; ui.dirty(); });
+conn.on('acctStep', m => { ui.acctStep = m.step; if (ui.account) ui.account.pending = m.email; ui.dirty(); });
 conn.on('toast', m => ui.toast(m.text, m.kind));
 conn.on('alert', m => ui.alert(m.x, m.y));
 conn.onClose = () => {
   if (inGame) { $('disconnected').classList.remove('hidden'); setTimeout(() => location.reload(), 3000); }
-};
-conn.onOpen = () => {
-  // auto login with saved token
-  const tok = localStorage.getItem('empire.token');
-  const name = localStorage.getItem('empire.name');
-  if (tok && name && new URLSearchParams(location.search).get('fresh') === null) {
-    $('lerr').textContent = 'Press Enter the Realm to continue as ' + name;
-  }
 };
 conn.connect();
 
@@ -213,7 +182,17 @@ input.on('Escape', () => {
   else if (ui.bigMap) ui.toggleBigMap();
   else ui.close();
 });
-for (let i = 1; i <= 7; i++) input.on(String(i), () => {
+input.on('u', () => {
+  if (!inGame) return;
+  const mw = renderer.screenToWorld(input.mouseX, input.mouseY);
+  const id = state.occ.get(state.tkey(Math.floor(mw.x / TILE), Math.floor(mw.y / TILE))) || (ui.panel === 'building' ? ui.selected : 0);
+  const b = id ? state.buildings.get(id) : null;
+  if (!b || b.owner !== state.myId) { ui.toast('Hover one of your buildings and press U to upgrade it', 'info'); return; }
+  conn.send({ t: 'upgrade', id: b.id });
+  audio.play('build');
+});
+input.on('g', () => inGame && ui.toggle('forge'));
+for (let i = 1; i <= 9; i++) input.on(String(i), () => {
   const w = state.me?.weapons[i - 1];
   if (w) conn.send({ t: 'weapon', id: w });
 });
@@ -300,4 +279,4 @@ function drawLoginBackdrop(dt: number) {
   c.fillStyle = 'rgba(255,190,90,0.85)';
   for (let i = 0; i < 14; i++) c.fillRect(cx - w / 2 + 20 + i * (w - 40) / 14, base - 80 + (i % 3) * 20, 6, 10);
 }
-void CLASSES; void SAFE_RADIUS_TILES;
+void SAFE_RADIUS_TILES;

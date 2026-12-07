@@ -2,7 +2,7 @@ import {
   DT, PLAYER_RADIUS, RESPAWN_TIME, SPAWN_SHIELD, KILL_LOOT, TILE, keysToVector,
 } from '../shared/constants';
 import {
-  WEAPON_BY_ID, ARMOR_BY_ID, CLASS_BY_ID, PROJ_TYPES, ProjType, RES, emptyRes, MONSTERS, CONSUMABLES,
+  WEAPON_BY_ID, ARMOR_BY_ID, CLASS_BY_ID, PROJ_TYPES, ProjType, RES, emptyRes, MONSTERS, CONSUMABLES, FORGE_BONUS,
 } from '../shared/defs';
 import { moveCircle, angleDiff, distToRect } from '../shared/physics';
 import { TILE_INFO, T } from '../shared/terrain';
@@ -28,8 +28,9 @@ export function pvpMult(w: World, attacker: number, victim: number): number {
 export function attackMult(w: World, p: Player, kind: 'melee' | 'ranged' | 'ability'): number {
   const c = CLASS_BY_ID[p.acc.cls];
   let m = 1 + 0.01 * (p.acc.level - 1);
-  if (kind === 'melee') m += c.melee + p.acc.rt.smith * 0.08;
-  else if (kind === 'ranged') m += c.ranged + p.acc.rt.smith * 0.08;
+  const forged = (p.acc.forge[p.acc.weapon] || 0) * FORGE_BONUS;
+  if (kind === 'melee') m += c.melee + p.acc.rt.smith * 0.08 + forged;
+  else if (kind === 'ranged') m += c.ranged + p.acc.rt.smith * 0.08 + forged;
   else m += c.ability;
   if (p.warcryUntil > w.time) m *= 1.15;
   return m;
@@ -247,11 +248,16 @@ export function playerAttack(w: World, p: Player) {
   const src: Source = { kind: 'p', acc: p.id, id: p.id, weapon: true };
   if (wd.kind === 'melee') {
     w.ev(p.x, p.y, [E.SWING, 0, p.id, Math.round(p.angle * 100), 0]);
-    meleeStrike(w, p.x, p.y, p.angle, wd.range, wd.arc || 1.6, wd.dmg * mult, wd.bld, src, p.id, true);
+    const dealt = meleeStrike(w, p.x, p.y, p.angle, wd.range, wd.arc || 1.6, wd.dmg * mult, wd.bld, src, p.id, true);
+    if (wd.lifesteal && dealt > 0 && p.hp < p.maxHp) {
+      const heal = Math.min(p.maxHp - p.hp, dealt * wd.lifesteal);
+      p.hp += heal;
+      if (heal >= 4) w.ev(p.x, p.y, [E.HEALFX, p.id]);
+    }
   } else {
     const ox = p.x + Math.cos(p.angle) * 18, oy = p.y + Math.sin(p.angle) * 18;
     spawnProjectile(w, ox, oy, p.angle, wd.speed || 600, wd.range, wd.proj || 'arrow', wd.dmg * mult, src,
-      { splash: wd.splash || 0, bld: wd.bld });
+      { splash: wd.splash || 0, bld: wd.bld, chain: wd.chain || 0 });
   }
 }
 
@@ -265,19 +271,19 @@ export function meleeStrike(w: World, x: number, y: number, angle: number, range
     if (d < tr + 6) return true;
     return Math.abs(angleDiff(Math.atan2(ty - y, tx - x), angle)) <= half;
   };
-  let hits = 0;
+  let hits = 0, dealt = 0;
   if (src.kind !== 'm') {
     for (const m of w.mHash.query(x, y, range + 30)) {
-      if (inArc(m.x, m.y, m.def.r)) { hurtMonster(w, m, dmg, src); hits++; if (singleTarget) return; }
+      if (inArc(m.x, m.y, m.def.r)) { dealt += hurtMonster(w, m, dmg, src); hits++; if (singleTarget) return dealt; }
     }
   }
   for (const v of w.pHash.query(x, y, range + 20)) {
     if (v.id === selfId || (src.acc && w.friendly(src.acc, v.id))) continue;
-    if (inArc(v.x, v.y, PLAYER_RADIUS)) { hurtPlayer(w, v, dmg, src); hits++; if (singleTarget) return; }
+    if (inArc(v.x, v.y, PLAYER_RADIUS)) { dealt += hurtPlayer(w, v, dmg, src); hits++; if (singleTarget) return dealt; }
   }
   for (const f of w.fHash.query(x, y, range + 20)) {
     if (f.id === selfId || (src.acc && w.friendly(src.acc, f.owner))) continue;
-    if (inArc(f.x, f.y, 13)) { hurtFootman(w, f, dmg, src); hits++; if (singleTarget) return; }
+    if (inArc(f.x, f.y, 13)) { dealt += hurtFootman(w, f, dmg, src); hits++; if (singleTarget) return dealt; }
   }
   if (hitBuildings && src.kind !== 'm' && (!singleTarget || hits === 0)) {
     let best: Building | null = null, bestD = Infinity;
@@ -292,6 +298,7 @@ export function meleeStrike(w: World, x: number, y: number, angle: number, range
     }
     if (best) hurtBuilding(w, best, dmg * bldMult, src);
   }
+  return dealt;
 }
 
 export function explode(w: World, x: number, y: number, r: number, dmg: number, bldMult: number, src: Source,
@@ -336,6 +343,39 @@ function projectileImpact(w: World, pr: Projectile) {
   }
 }
 
+/** Stormbow: lightning leaps from the struck target to nearby enemies. */
+function chainArc(w: World, pr: Projectile, firstId: number, x: number, y: number) {
+  const hit = new Set<number>([firstId]);
+  const pts = [Math.round(x), Math.round(y)];
+  let d = pr.dmg * 0.6;
+  for (let n = 0; n < (pr.chain || 0); n++) {
+    let best: { x: number; y: number; hurt: () => void; id: number } | null = null, bestD = 180;
+    const consider = (id: number, ex: number, ey: number, hurt: () => void) => {
+      if (hit.has(id)) return;
+      const dd = Math.hypot(ex - x, ey - y);
+      if (dd < bestD) { bestD = dd; best = { x: ex, y: ey, hurt, id }; }
+    };
+    const dmg = d;
+    for (const m of w.mHash.query(x, y, 180)) consider(m.id, m.x, m.y, () => hurtMonster(w, m, dmg, pr.src));
+    for (const v of w.pHash.query(x, y, 180)) {
+      if (v.id === pr.src.acc || (pr.src.acc && w.friendly(pr.src.acc, v.id)) || v.shieldUntil > w.time) continue;
+      consider(v.id, v.x, v.y, () => hurtPlayer(w, v, dmg, pr.src));
+    }
+    for (const f of w.fHash.query(x, y, 180)) {
+      if (pr.src.acc && w.friendly(pr.src.acc, f.owner)) continue;
+      consider(f.id, f.x, f.y, () => hurtFootman(w, f, dmg, pr.src));
+    }
+    if (!best) break;
+    const b = best as { x: number; y: number; hurt: () => void; id: number };
+    hit.add(b.id);
+    b.hurt();
+    x = b.x; y = b.y;
+    pts.push(Math.round(x), Math.round(y));
+    d *= 0.8;
+  }
+  if (pts.length > 2) w.ev(pts[0], pts[1], [E.LIGHTNING, ...pts]);
+}
+
 export function updateProjectiles(w: World) {
   for (const pr of w.projectiles.values()) {
     const steps = 2;
@@ -357,7 +397,7 @@ export function updateProjectiles(w: World) {
       if (pr.src.kind !== 'm') {
         for (const m of w.mHash.query(pr.x, pr.y, 40)) {
           if (Math.hypot(m.x - pr.x, m.y - pr.y) < m.def.r + 5) {
-            if (pr.splash) projectileImpact(w, pr); else hurtMonster(w, m, pr.dmg, pr.src);
+            if (pr.splash) projectileImpact(w, pr); else { hurtMonster(w, m, pr.dmg, pr.src); if (pr.chain) chainArc(w, pr, m.id, m.x, m.y); }
             hit = true; break;
           }
         }
@@ -366,14 +406,14 @@ export function updateProjectiles(w: World) {
         if (v.id === pr.src.acc || (pr.src.acc && w.friendly(pr.src.acc, v.id))) continue;
         if (v.shieldUntil > w.time) continue;
         if (Math.hypot(v.x - pr.x, v.y - pr.y) < PLAYER_RADIUS + 5) {
-          if (pr.splash) projectileImpact(w, pr); else hurtPlayer(w, v, pr.dmg, pr.src);
+          if (pr.splash) projectileImpact(w, pr); else { hurtPlayer(w, v, pr.dmg, pr.src); if (pr.chain) chainArc(w, pr, v.id, v.x, v.y); }
           hit = true; break;
         }
       }
       if (!hit) for (const f of w.fHash.query(pr.x, pr.y, 30)) {
         if (pr.src.acc && w.friendly(pr.src.acc, f.owner)) continue;
         if (Math.hypot(f.x - pr.x, f.y - pr.y) < 18) {
-          if (pr.splash) projectileImpact(w, pr); else hurtFootman(w, f, pr.dmg, pr.src);
+          if (pr.splash) projectileImpact(w, pr); else { hurtFootman(w, f, pr.dmg, pr.src); if (pr.chain) chainArc(w, pr, f.id, f.x, f.y); }
           hit = true; break;
         }
       }

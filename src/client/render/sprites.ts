@@ -408,6 +408,30 @@ const P: Record<string, Painter> = {
     for (let i = 0; i < 4; i++) { ctx.beginPath(); ctx.moveTo(W / 2 - 8 + i * 5, H - 4); ctx.lineTo(W / 2 - 8 + i * 5, H - 22); ctx.stroke(); }
     levelPips(ctx, W - 6, H - 3, lvl);
   },
+  outpost(ctx, W, H, lvl, col) {
+    shadowEllipse(ctx, W / 2 + 8, H - 8, 30, 11);
+    // palisade ring
+    ctx.fillStyle = WOOD_D; ctx.fillRect(3, H - 22, W - 6, 16);
+    for (let x = 4; x < W - 3; x += 5) {
+      ctx.fillStyle = x % 10 < 5 ? WOOD : shade(WOOD, -0.15);
+      ctx.beginPath(); ctx.moveTo(x, H - 6); ctx.lineTo(x, H - 24); ctx.lineTo(x + 2.5, H - 28); ctx.lineTo(x + 5, H - 24); ctx.lineTo(x + 5, H - 6); ctx.closePath(); ctx.fill();
+    }
+    // stone tower
+    const h = 46 + lvl * 6;
+    block(ctx, W / 2 - 13, H - 30, 26, 14, h, shade(STONE, 0.1), STONE);
+    crenellate(ctx, W / 2 - 13, H - 30 - h, 26, 14, STONE);
+    windowLit(ctx, W / 2 - 2, H - 30 - h * 0.55, 4, 7);
+    ctx.fillStyle = col; ctx.fillRect(W / 2 - 13, H - 30 - h + 16, 26, 4);
+    // great banner of claim
+    ctx.strokeStyle = '#3b2a1a'; ctx.lineWidth = 2;
+    const top = H - 30 - h - 34 - lvl * 3;
+    ctx.beginPath(); ctx.moveTo(W / 2, H - 30 - h + 2); ctx.lineTo(W / 2, top); ctx.stroke();
+    ctx.fillStyle = col;
+    ctx.beginPath(); ctx.moveTo(W / 2, top + 2); ctx.lineTo(W / 2 + 22, top + 4); ctx.lineTo(W / 2 + 16, top + 11); ctx.lineTo(W / 2 + 22, top + 18); ctx.lineTo(W / 2, top + 18); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.lineWidth = 0.8; ctx.stroke();
+    ctx.fillStyle = '#ffd34d'; ctx.beginPath(); ctx.arc(W / 2, top, 2.5, 0, Math.PI * 2); ctx.fill();
+    levelPips(ctx, W - 4, H - 3, lvl);
+  },
   archertower(ctx, W, H, lvl, col) {
     shadowEllipse(ctx, W / 2 + 10, H - 10, 26, 10);
     const h = 52 + lvl * 5;
@@ -608,6 +632,7 @@ const SKIN = ['#f1c27d', '#e0ac69', '#c68642', '#8d5524', '#ffdbac'];
 export interface CharOpts {
   color: string; armor: number; cls: string; weapon: number; swing: number; walk: number; moving: boolean;
   scale?: number; flags?: number; skin?: number; alpha?: number; hood?: string; shieldCol?: string; spear?: boolean;
+  forged?: number;
 }
 const ARMOR_COLS = ['#7a5c3c', '#8b5a2b', '#9aa4ad', '#c9d1d9', '#9f7bff'];
 
@@ -687,7 +712,7 @@ export function drawCharacter(ctx: CanvasRenderingContext2D, x: number, y: numbe
 
 function drawWeapon(ctx: CanvasRenderingContext2D, a: number, o: CharOpts, bob: number) {
   const w = o.spear ? -1 : o.weapon;
-  const melee = w === 0 || w === 3 || w === 6 || w === -1;
+  const melee = w === 0 || w === 3 || w === 6 || w === 7 || w === -1;
   let ang = a;
   let trail = 0;
   const sw = o.swing;
@@ -711,6 +736,12 @@ function drawWeapon(ctx: CanvasRenderingContext2D, a: number, o: CharOpts, bob: 
     ctx.fillStyle = '#c9a227'; ctx.fillRect(3, -4, 2, 8);
     ctx.fillStyle = '#dfe6ee'; ctx.beginPath(); ctx.moveTo(5, -2); ctx.lineTo(24, -1.2); ctx.lineTo(27, 0); ctx.lineTo(24, 1.2); ctx.lineTo(5, 2); ctx.closePath(); ctx.fill();
     ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.fillRect(6, -0.5, 17, 0.8);
+  } else if (w === 7) { // runeblade
+    ctx.fillStyle = '#2a1a30'; ctx.fillRect(-3, -1.8, 6, 3.6);
+    ctx.fillStyle = '#7a5cc0'; ctx.fillRect(3, -5, 2.5, 10);
+    ctx.fillStyle = '#c8d0ea'; ctx.beginPath(); ctx.moveTo(5.5, -2.6); ctx.lineTo(29, -1.6); ctx.lineTo(33, 0); ctx.lineTo(29, 1.6); ctx.lineTo(5.5, 2.6); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(170,120,255,0.9)';
+    for (let i = 0; i < 4; i++) ctx.fillRect(9 + i * 5, -0.8, 2.5, 1.6);
   } else if (w === 3) { // axe
     ctx.strokeStyle = '#6b4423'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-4, 0); ctx.lineTo(22, 0); ctx.stroke();
     ctx.fillStyle = '#b8c0c8'; ctx.beginPath(); ctx.moveTo(16, -1); ctx.quadraticCurveTo(22, -12, 27, -9); ctx.lineTo(24, 0); ctx.lineTo(27, 9); ctx.quadraticCurveTo(22, 12, 16, 1); ctx.closePath(); ctx.fill();
@@ -726,6 +757,14 @@ function drawWeapon(ctx: CanvasRenderingContext2D, a: number, o: CharOpts, bob: 
     ctx.beginPath(); ctx.arc(2, 0, 13, -1.25, 1.25); ctx.stroke();
     ctx.strokeStyle = '#eee'; ctx.lineWidth = 0.8;
     ctx.beginPath(); ctx.moveTo(2 + Math.cos(-1.25) * 13, Math.sin(-1.25) * 13); ctx.lineTo(-pull, 0); ctx.lineTo(2 + Math.cos(1.25) * 13, Math.sin(1.25) * 13); ctx.stroke();
+  } else if (w === 8) { // stormbow
+    const pull = sw >= 0 && sw < 0.3 ? (1 - sw / 0.3) * 5 : 0;
+    ctx.strokeStyle = '#2e3a5a'; ctx.lineWidth = 2.6;
+    ctx.beginPath(); ctx.arc(2, 0, 14, -1.3, 1.3); ctx.stroke();
+    ctx.strokeStyle = '#9ad8ff'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(2, 0, 14, -1.3, 1.3); ctx.stroke();
+    ctx.strokeStyle = `rgba(180,230,255,${0.6 + Math.random() * 0.4})`; ctx.lineWidth = 0.9;
+    ctx.beginPath(); ctx.moveTo(2 + Math.cos(-1.3) * 14, Math.sin(-1.3) * 14); ctx.lineTo(-pull, 0); ctx.lineTo(2 + Math.cos(1.3) * 14, Math.sin(1.3) * 14); ctx.stroke();
   } else if (w === 4) { // crossbow
     ctx.fillStyle = '#5a3a1c'; ctx.fillRect(-2, -2, 20, 4);
     ctx.strokeStyle = '#555'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(10, 0, 11, -1.1, 1.1); ctx.stroke();
@@ -739,9 +778,15 @@ function drawWeapon(ctx: CanvasRenderingContext2D, a: number, o: CharOpts, bob: 
     ctx.fillStyle = col; ctx.beginPath(); ctx.arc(len + 2, 0, w === 5 ? 5 : 3.5, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.beginPath(); ctx.arc(len + 1, -1, 1.5, 0, Math.PI * 2); ctx.fill();
   }
+  if (o.forged && o.forged >= 2) {
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = o.forged >= 5 ? 'rgba(255,200,60,0.35)' : o.forged >= 4 ? 'rgba(180,120,255,0.3)' : 'rgba(120,200,255,0.25)';
+    ctx.beginPath(); ctx.ellipse(14, 0, 16, 5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+  }
   ctx.restore();
   if (trail > 0) {
-    ctx.strokeStyle = `rgba(255,255,255,${trail * 0.55})`;
+    ctx.strokeStyle = o.forged && o.forged >= 3 ? `rgba(200,170,255,${trail * 0.7})` : `rgba(255,255,255,${trail * 0.55})`;
     ctx.lineWidth = 5;
     ctx.beginPath(); ctx.arc(0, bob, w === 6 ? 30 : 26, a - 0.95, ang); ctx.stroke();
   }

@@ -64,6 +64,9 @@ export const BUILDINGS: BuildingDef[] = [
     w: 3, h: 3, cost: {}, hp: 2600, power: 6, prod: { gold: 2 }, unlock: 1, max: 1, buildTime: 6,
     storage: { gold: 1500, wood: 600, stone: 600, food: 600, iron: 300, crystal: 150 },
     turret: { range: 290, dmg: 11, rate: 1.0, proj: 'arrow' } },
+  { id: 'outpost', name: 'Outpost', cat: 'core', desc: 'Plants your banner on new land: claims territory around it (radius 6, +2 per level) and shoots at intruders. Build it near your border and chain outposts to expand. If it falls, its land is lost.',
+    w: 2, h: 2, cost: { gold: 250, wood: 100, stone: 100 }, hp: 750, power: -1, unlock: 1, buildTime: 10,
+    turret: { range: 260, dmg: 8, rate: 1.1, proj: 'arrow' } },
   { id: 'farm', name: 'Farm', cat: 'economy', desc: 'Grows food on open grassland. Food feeds soldiers and can be sold.',
     w: 2, h: 2, cost: { gold: 30, wood: 20 }, hp: 260, power: 0, prod: { food: 0.9 }, rule: 'farm', unlock: 1, buildTime: 5 },
   { id: 'lumbermill', name: 'Lumber Mill', cat: 'economy', desc: 'Cuts nearby forest. Produces more wood the more forest tiles are within 4 tiles.',
@@ -134,6 +137,13 @@ export function buildingValue(def: BuildingDef, level: number): number {
 export function levelMult(level: number): number { return 1 + 0.5 * (level - 1); }
 export function hpMult(level: number): number { return 1 + 0.35 * (level - 1); }
 export function keepRadius(level: number): number { return 10 + 3 * (level - 1); } // tiles
+export function outpostRadius(level: number): number { return 6 + 2 * (level - 1); } // tiles
+/** Territory radius (tiles) claimed by a building, 0 if it claims none. */
+export function claimRadius(type: string, level: number): number {
+  return type === 'keep' ? keepRadius(level) : type === 'outpost' ? outpostRadius(level) : 0;
+}
+/** How many outposts a lord may hold at a given keep level. */
+export function maxOutposts(keepLevel: number): number { return 1 + keepLevel; }
 
 export function ruleMatches(rule: ProdRule, raw: number): boolean {
   const t = raw & 15, d = raw >> 4;
@@ -156,18 +166,36 @@ export interface WeaponDef {
   id: string; name: string; kind: 'melee' | 'ranged'; dmg: number; rate: number;
   range: number; arc?: number; speed?: number; proj?: ProjType; splash?: number;
   bld: number; cost: Cost; level: number; desc: string;
+  smith?: number;        // forged at your Blacksmith: required Blacksmith level (shop weapons have none)
+  lifesteal?: number;    // fraction of damage dealt returned as health
+  chain?: number;        // ranged hits arc to this many extra enemies
 }
 export const WEAPONS: WeaponDef[] = [
   { id: 'sword', name: 'Short Sword', kind: 'melee', dmg: 14, rate: 0.42, range: 62, arc: 1.7, bld: 1, cost: {}, level: 1, desc: 'Reliable melee blade.' },
   { id: 'wand', name: 'Apprentice Wand', kind: 'ranged', dmg: 9, rate: 0.36, range: 520, speed: 640, proj: 'bolt', bld: 0.6, cost: {}, level: 1, desc: 'Quick magic bolts.' },
   { id: 'bow', name: 'Longbow', kind: 'ranged', dmg: 14, rate: 0.6, range: 660, speed: 780, proj: 'arrow', bld: 0.5, cost: { gold: 150, wood: 60 }, level: 1, desc: 'Long range arrows.' },
   { id: 'axe', name: 'Battle Axe', kind: 'melee', dmg: 25, rate: 0.72, range: 68, arc: 2.1, bld: 1.6, cost: { gold: 260, iron: 30 }, level: 3, desc: 'Wide, heavy cleaves. Good against buildings.' },
-  { id: 'crossbow', name: 'Crossbow', kind: 'ranged', dmg: 30, rate: 1.1, range: 760, speed: 980, proj: 'quarrel', bld: 0.6, cost: { gold: 450, wood: 80, iron: 60 }, level: 5, desc: 'Powerful piercing bolts.' },
-  { id: 'firestaff', name: 'Fire Staff', kind: 'ranged', dmg: 22, rate: 0.9, range: 600, speed: 520, proj: 'fireball', splash: 70, bld: 1.2, cost: { gold: 650, crystal: 40 }, level: 7, desc: 'Explosive fireballs.' },
-  { id: 'warhammer', name: 'Warhammer', kind: 'melee', dmg: 40, rate: 1.15, range: 76, arc: 1.9, bld: 3.2, cost: { gold: 850, iron: 120 }, level: 9, desc: 'Crushes walls and bones alike. 3x vs buildings.' },
+  { id: 'crossbow', name: 'Crossbow', kind: 'ranged', dmg: 30, rate: 1.1, range: 760, speed: 980, proj: 'quarrel', bld: 0.6, cost: { gold: 400, wood: 100, iron: 80 }, level: 5, smith: 1, desc: 'Powerful piercing bolts.' },
+  { id: 'firestaff', name: 'Fire Staff', kind: 'ranged', dmg: 22, rate: 0.9, range: 600, speed: 520, proj: 'fireball', splash: 70, bld: 1.2, cost: { gold: 550, wood: 60, crystal: 50 }, level: 7, smith: 2, desc: 'Explosive fireballs.' },
+  { id: 'warhammer', name: 'Warhammer', kind: 'melee', dmg: 40, rate: 1.15, range: 76, arc: 1.9, bld: 3.2, cost: { gold: 700, wood: 60, iron: 160 }, level: 9, smith: 2, desc: 'Crushes walls and bones alike. 3x vs buildings.' },
+  { id: 'runeblade', name: 'Runeblade', kind: 'melee', dmg: 32, rate: 0.58, range: 72, arc: 2.0, bld: 1.3, cost: { gold: 1400, iron: 180, crystal: 90 }, level: 11, smith: 3, lifesteal: 0.18, desc: 'Rune-etched greatsword. Every hit heals you for 18% of the damage dealt.' },
+  { id: 'stormbow', name: 'Stormbow', kind: 'ranged', dmg: 26, rate: 0.7, range: 820, speed: 1150, proj: 'magic', bld: 0.6, cost: { gold: 1700, wood: 250, crystal: 120 }, level: 13, smith: 4, chain: 2, desc: 'Lightning-strung bow. Each arrow arcs to 2 more nearby enemies.' },
 ];
 export const WEAPON_BY_ID: Record<string, WeaponDef> = Object.fromEntries(WEAPONS.map(w => [w.id, w]));
 export const WEAPON_INDEX: Record<string, number> = Object.fromEntries(WEAPONS.map((w, i) => [w.id, i]));
+
+// ---------------------------------------------------------------- Forge (masterwork upgrades)
+export const FORGE_MAX = 5;
+export const FORGE_BONUS = 0.1;    // +10% weapon damage per masterwork level
+export const FORGE_NAMES = ['', 'Fine', 'Superior', 'Masterwork', 'Exalted', 'Legendary'];
+/** Cost to raise a weapon to masterwork level `lvl` (1..5). Needs Blacksmith level >= lvl. */
+export function forgeCost(wd: WeaponDef, lvl: number): Cost {
+  const base = Math.max(150, costValue(wd.cost));
+  const c: Cost = { gold: Math.round(base * 0.3 * lvl + 60 * Math.pow(lvl, 1.6)), iron: Math.round(15 * Math.pow(lvl, 1.5)) };
+  if (wd.kind === 'ranged') c.wood = Math.round(20 * lvl);
+  if (lvl >= 3) c.crystal = Math.round(12 * Math.pow(lvl - 2, 1.6));
+  return c;
+}
 
 export interface ArmorDef { id: string; name: string; hp: number; dr: number; speed: number; cost: Cost; level: number; color: string }
 export const ARMORS: ArmorDef[] = [

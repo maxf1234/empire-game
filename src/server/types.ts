@@ -27,6 +27,8 @@ export interface Account {
   id: number;
   name: string;
   nameLower: string;
+  email: string;          // lowercase; '' for bots and legacy accounts
+  emailVerified: boolean;
   passHash: string;
   salt: string;
   token: string;
@@ -57,6 +59,7 @@ export interface Account {
   shieldLeft: number;
   bestNW: number;
   destroyed: number;
+  forge: Record<string, number>; // weapon id -> masterwork level (+0..+5)
   rt: AccountRuntime;
 }
 
@@ -67,6 +70,8 @@ export interface Conn {
   lastR: number;
   alive: boolean;
   msgBudget: number;
+  ip: string;
+  busy: boolean;          // an async auth step is in flight
 }
 
 export interface Player {
@@ -163,6 +168,7 @@ export interface Projectile {
   lob: boolean;          // lobbed: explodes at end of flight, no mid-air collision
   siege: boolean;        // only damages buildings
   slow?: number;
+  chain?: number;        // stormbow: extra enemies the hit arcs to
   hitMonsters: boolean;
 }
 

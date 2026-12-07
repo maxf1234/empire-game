@@ -1,7 +1,7 @@
 import { TILE, DT, PLAYER_RADIUS, SAFE_RADIUS_TILES, MAX_BUILDING_LEVEL } from '../shared/constants';
 import {
   BUILDING_BY_ID, BuildingDef, CLASS_BY_ID, canAfford, payCost, scaleCost, upgradeCost, buildingValue, levelMult, hpMult,
-  ruleMatches, costValue, keepRadius, FOOTMAN, Cost, RES,
+  ruleMatches, costValue, keepRadius, outpostRadius, maxOutposts, FOOTMAN, Cost, RES,
 } from '../shared/defs';
 import { T, TILE_INFO } from '../shared/terrain';
 import { distToRect } from '../shared/physics';
@@ -59,15 +59,26 @@ export function validatePlacement(w: World, acc: Account, def: BuildingDef | und
         if (t !== T.GRASS && t !== T.PLAINS) return 'Farms need grassland or plains';
       }
       if (def.id !== 'keep') {
-        if (!w.inTerritoryOf(X, Y, acc.id) && !(acc.clan && friendlyTerritory(w, X, Y, acc))) return 'Must be inside your territory';
+        if (!w.inTerritoryOf(X, Y, acc.id) && !(def.id !== 'outpost' && acc.clan && w.inFriendlyTerritory(X, Y, acc)))
+          return def.id === 'outpost' ? 'Outposts must stand inside your own territory (build near the border to push it outward)' : 'Must be inside your territory';
         if (w.inHostileTerritory(X, Y, acc.id)) return 'That land belongs to someone else';
       }
     }
   if (def.id === 'keep') {
     const myR = keepRadius(1);
-    for (const k of w.keeps) {
-      const d = Math.hypot(cx - (k.tx + 1.5), cy - (k.ty + 1.5));
-      if (d < myR + keepRadius(k.level)) return `Too close to ${w.accounts.get(k.owner)?.name || 'another'}'s territory`;
+    for (const k of w.claims) {
+      const [kx, ky, kr] = w.claimOf(k);
+      if (Math.hypot(cx - kx, cy - ky) < myR + kr) return `Too close to ${w.accounts.get(k.owner)?.name || 'another'}'s territory`;
+    }
+  }
+  if (def.id === 'outpost') {
+    const have = countType(w, acc, 'outpost'), cap = maxOutposts(keep!.level);
+    if (have >= cap) return `Your Keep (level ${keep!.level}) can hold ${cap} outposts. Upgrade it for more.`;
+    const myR = outpostRadius(1);
+    for (const k of w.claims) {
+      if (w.friendly(k.owner, acc.id)) continue;
+      const [kx, ky, kr] = w.claimOf(k);
+      if (Math.hypot(cx - kx, cy - ky) < (myR + kr) * 0.85) return `Too close to ${w.accounts.get(k.owner)?.name || 'another'}'s territory`;
     }
   }
   const rx = tx * TILE, ry = ty * TILE, rw = def.w * TILE, rh = def.h * TILE;
@@ -86,15 +97,6 @@ export function validatePlacement(w: World, acc: Account, def: BuildingDef | und
   }
   if (!canAfford(acc.res, def.cost, buildCostMult(acc))) return 'Not enough resources';
   return null;
-}
-
-function friendlyTerritory(w: World, tx: number, ty: number, acc: Account): boolean {
-  for (const k of w.keeps) {
-    if (k.owner === acc.id || !w.friendly(k.owner, acc.id)) continue;
-    const d = Math.hypot(tx + 0.5 - (k.tx + 1.5), ty + 0.5 - (k.ty + 1.5));
-    if (d <= keepRadius(k.level)) return true;
-  }
-  return false;
 }
 
 export function placeBuilding(w: World, acc: Account, type: string, tx: number, ty: number): string | null {

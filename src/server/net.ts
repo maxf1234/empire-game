@@ -1,5 +1,6 @@
 import type { WebSocketServer, WebSocket } from 'ws';
-import { randomBytes, scryptSync, timingSafeEqual } from 'crypto';
+import { randomBytes } from 'crypto';
+import type { IncomingMessage } from 'http';
 import {
   TILE, VIEW_HALF_W, VIEW_HALF_H, BUILDING_SNAPSHOT_EVERY, ME_EVERY, xpForLevel,
   F_SHIELD, F_CLOAK, F_IRONSKIN, F_HASTE, F_SLOW, F_CROWN, F_TRAITOR, F_DEAD, F_RECALL, F_WARCRY, F_BOUNTY,
@@ -14,22 +15,27 @@ import type { Conn, Account, Player } from './types';
 import { placeBuilding, upgradeBuilding, repairBuilding, demolishBuilding } from './buildings';
 import { useAbility } from './abilities';
 import { usePotion, throwBomb } from './combat';
-import { buy, equip, switchWeapon, trade, placeBounty, give } from './shop';
+import { buy, equip, switchWeapon, trade, placeBounty, give, forgeWeapon } from './shop';
 import { clanOp, clanInfo } from './clans';
 
-const BAD_WORDS = /\b(fuck|shit|cunt|nigg\w*|fag\w*|retard\w*)\b/gi;
+import {
+  Auth, BAD_WORDS, REQUIRE_VERIFY, hashPass, checkPass, newToken, normEmail, validEmail, nameError, passError,
+  loginLimiter, accountLimiter, registerLimiter,
+} from './auth';
+import { mailEnabled } from './mailer';
 
-function hashPass(pass: string, salt: string): string {
-  return scryptSync(pass, salt, 32).toString('hex');
-}
+const TRUST_PROXY = process.env.TRUST_PROXY === '1';
 
 export class Net {
   conns = new Set<Conn>();
   byAcc = new Map<number, Conn>();
   adminPass = process.env.ADMIN_PASS || '';
+  auth: Auth;
 
   constructor(public w: World, wss: WebSocketServer) {
-    wss.on('connection', ws => this.onConnect(ws));
+    this.auth = new Auth(w);
+    setInterval(() => this.auth.prune(), 60_000).unref();
+    wss.on('connection', (ws, req) => this.onConnect(ws, req));
     w.sendTo = (id, msg) => { const c = this.byAcc.get(id); if (c) this.send(c, msg); };
     w.broadcast = msg => { const s = JSON.stringify(msg); for (const c of this.conns) if (c.acc) c.ws.send(s); };
     w.sendClan = (tag, msg) => {
@@ -44,8 +50,10 @@ export class Net {
     if (c.ws.readyState === 1) c.ws.send(JSON.stringify(msg));
   }
 
-  onConnect(ws: WebSocket) {
-    const c: Conn = { ws, acc: null, knownInfo: new Map(), lastR: 0, alive: true, msgBudget: 80 };
+  onConnect(ws: WebSocket, req: IncomingMessage) {
+    const fwd = TRUST_PROXY ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() : '';
+    const ip = fwd || req.socket.remoteAddress || '?';
+    const c: Conn = { ws, acc: null, knownInfo: new Map(), lastR: 0, alive: true, msgBudget: 80, ip, busy: false };
     this.conns.add(c);
     ws.on('message', (data, isBinary) => {
       if (isBinary) return;
@@ -79,33 +87,160 @@ export class Net {
 
   err(c: Conn, text: string | null) { if (text) this.send(c, { t: 'toast', text, kind: 'bad' }); }
 
-  login(c: Conn, msg: any) {
-    const w = this.w;
-    let acc: Account | undefined;
-    if (typeof msg.token === 'string' && msg.token.length > 10) {
-      acc = w.byToken.get(msg.token);
-      if (acc && typeof msg.name === 'string' && acc.nameLower !== msg.name.toLowerCase().trim()) acc = undefined;
+  // ------------------------------------------------------------------ accounts
+  async authMsg(c: Conn, msg: any) {
+    if (c.busy) return;
+    c.busy = true;
+    try { await this.authStep(c, msg); }
+    catch (e) { console.error('auth error', e); this.send(c, { t: 'loginErr', text: 'Something went wrong. Please try again.' }); }
+    finally { c.busy = false; }
+  }
+
+  async authStep(c: Conn, msg: any) {
+    const w = this.w, auth = this.auth;
+    const fail = (text: string) => this.send(c, { t: 'loginErr', text });
+    if (msg.t !== 'login' || !msg.token) {
+      if (!loginLimiter.hit(c.ip)) return fail('Too many attempts. Wait a minute and try again.');
     }
-    if (!acc) {
-      const name = String(msg.name || '').trim().replace(/\s+/g, ' ');
-      const pass = String(msg.pass || '');
-      if (!/^[A-Za-z0-9_ ]{3,16}$/.test(name)) return this.send(c, { t: 'loginErr', text: 'Name must be 3-16 letters, numbers, spaces or _' });
-      if (pass.length < 3 || pass.length > 64) return this.send(c, { t: 'loginErr', text: 'Password must be at least 3 characters' });
-      if (BAD_WORDS.test(name)) { BAD_WORDS.lastIndex = 0; return this.send(c, { t: 'loginErr', text: 'Please choose another name' }); }
-      BAD_WORDS.lastIndex = 0;
-      acc = w.byName.get(name.toLowerCase());
-      if (acc) {
-        if (acc.bot) return this.send(c, { t: 'loginErr', text: 'That name belongs to an AI lord' });
-        const h = hashPass(pass, acc.salt);
-        if (!timingSafeEqual(Buffer.from(h, 'hex'), Buffer.from(acc.passHash, 'hex')))
-          return this.send(c, { t: 'loginErr', text: 'Wrong password for that name' });
-      } else {
-        const salt = randomBytes(16).toString('hex');
-        acc = w.createAccount(name, hashPass(pass, salt), salt, '', String(msg.cls || 'knight'), String(msg.color || ''));
-        w.system(`🎺 ${acc.name} has arrived in the realm!`);
+    switch (msg.t) {
+      case 'login': {
+        if (typeof msg.token === 'string' && msg.token.length > 10) {
+          const acc = w.byToken.get(msg.token);
+          if (!acc || acc.bot) return this.send(c, { t: 'loginErr', text: '', expired: true });
+          return this.enter(c, acc);
+        }
+        const id = String(msg.id || '').trim();
+        const pass = String(msg.pass || '');
+        if (!id || !pass) return fail('Enter your email (or lord name) and password');
+        const acc = id.includes('@') ? w.byEmail.get(normEmail(id)) : w.byName.get(id.toLowerCase().replace(/\s+/g, ' '));
+        if (!acc || acc.bot) {
+          await hashPass(pass, 'timing-equalizer');   // don't reveal which accounts exist through timing
+          return fail('No lord found with those details');
+        }
+        if (!accountLimiter.hit('a' + acc.id)) return fail('Too many failed attempts on this account. Try again in 10 minutes, or reset your password.');
+        if (!(await checkPass(acc, pass))) return fail('Wrong password');
+        if (!acc.token) w.setToken(acc, newToken());
+        return this.enter(c, acc);
       }
-      if (!acc.token) { acc.token = randomBytes(24).toString('hex'); w.byToken.set(acc.token, acc); }
+      case 'register': {
+        const email = normEmail(msg.email);
+        const name = String(msg.name || '').trim().replace(/\s+/g, ' ');
+        const pass = String(msg.pass || '');
+        if (!validEmail(email)) return fail('Please enter a valid email address');
+        const ne = nameError(name); if (ne) return fail(ne);
+        const pe = passError(pass); if (pe) return fail(pe);
+        if (w.byName.has(name.toLowerCase()) || [...auth.pendingRegs.values()].some(r => r.name.toLowerCase() === name.toLowerCase() && r.email !== email))
+          return fail('That lord name is already taken');
+        if (w.byEmail.has(email)) return fail('An account with that email already exists. Sign in or reset your password.');
+        if (!registerLimiter.hit(c.ip)) return fail('Too many new accounts from your network. Try again later.');
+        const salt = randomBytes(16).toString('hex');
+        const passHash = await hashPass(pass, salt);
+        const cls = String(msg.cls || 'knight'), color = String(msg.color || '');
+        if (REQUIRE_VERIFY) {
+          const err = await auth.startRegistration(c.ip, email, name, passHash, salt, cls, color);
+          if (err) return fail(err);
+          return this.send(c, { t: 'authStep', step: 'verify', email, text: `We sent a 6-digit code to ${email}. Enter it to found your dynasty.` });
+        }
+        return this.createAndEnter(c, email, false, name, passHash, salt, cls, color);
+      }
+      case 'verify': {
+        const email = normEmail(msg.email);
+        const r = auth.verifyRegistration(email, msg.code);
+        if (typeof r === 'string') return fail(r);
+        if (w.byName.has(r.name.toLowerCase())) return fail('That lord name was just taken. Please sign up with another.');
+        if (w.byEmail.has(email)) return fail('That email is already registered');
+        return this.createAndEnter(c, email, true, r.name, r.passHash, r.salt, r.cls, r.color);
+      }
+      case 'resend': {
+        const err = await auth.resendRegistration(c.ip, normEmail(msg.email));
+        return err ? fail(err) : this.send(c, { t: 'authInfo', text: 'A new code is on its way.' });
+      }
+      case 'forgot': {
+        const email = normEmail(msg.email);
+        if (!validEmail(email)) return fail('Please enter a valid email address');
+        const acc = w.byEmail.get(email);
+        if (acc && !acc.bot) await auth.startReset(c.ip, acc);
+        // same answer whether or not the account exists
+        return this.send(c, { t: 'authStep', step: 'reset', email, text: `If a lord is registered to ${email}, a reset code is on its way.` });
+      }
+      case 'reset': {
+        const email = normEmail(msg.email);
+        const acc = w.byEmail.get(email);
+        const pass = String(msg.pass || '');
+        const pe = passError(pass); if (pe) return fail(pe);
+        if (!acc || acc.bot) return fail('Wrong code');
+        const err = auth.checkReset(acc, msg.code);
+        if (err) return fail(err);
+        acc.salt = randomBytes(16).toString('hex');
+        acc.passHash = await hashPass(pass, acc.salt);
+        acc.emailVerified = true;                  // they proved they own the inbox
+        w.setToken(acc, newToken());              // log out every other session
+        const other = this.byAcc.get(acc.id);
+        if (other && other !== c) { this.send(other, { t: 'kicked', text: 'Your password was changed.' }); other.acc = null; other.ws.close(); }
+        return this.enter(c, acc);
+      }
     }
+  }
+
+  async acctOp(c: Conn, acc: Account, msg: any) {
+    const w = this.w, auth = this.auth;
+    const ok = (text: string) => { this.send(c, { t: 'toast', text, kind: 'good' }); this.sendAccount(c, acc); };
+    switch (String(msg.op)) {
+      case 'info': return this.sendAccount(c, acc);
+      case 'changePass': {
+        if (!loginLimiter.hit(c.ip)) return this.err(c, 'Too many attempts. Wait a minute.');
+        if (!(await checkPass(acc, String(msg.old || '')))) return this.err(c, 'Current password is wrong');
+        const pass = String(msg.pass || '');
+        const pe = passError(pass); if (pe) return this.err(c, pe);
+        acc.salt = randomBytes(16).toString('hex');
+        acc.passHash = await hashPass(pass, acc.salt);
+        w.setToken(acc, newToken());
+        this.send(c, { t: 'token', token: acc.token });
+        return ok('Password changed. Other sessions were signed out.');
+      }
+      case 'setEmail': {
+        const email = normEmail(msg.email);
+        if (!validEmail(email)) return this.err(c, 'Please enter a valid email address');
+        if (email === acc.email && acc.emailVerified) return this.err(c, 'That is already your email');
+        if (w.byEmail.has(email) && w.byEmail.get(email) !== acc) return this.err(c, 'That email is already used by another lord');
+        if (!REQUIRE_VERIFY && !acc.email) { w.setEmail(acc, email, false); return ok('Email saved.'); }
+        const err = await auth.startEmailChange(c.ip, acc, email);
+        if (err) return this.err(c, err);
+        this.send(c, { t: 'acctStep', step: 'confirmEmail', email });
+        return this.send(c, { t: 'toast', text: `Code sent to ${email}`, kind: 'info' });
+      }
+      case 'confirmEmail': {
+        const err = auth.confirmEmailChange(acc, msg.code);
+        return err ? this.err(c, err) : ok('Email confirmed ✓');
+      }
+      case 'logout': {
+        if (msg.all) w.setToken(acc, newToken());
+        this.send(c, { t: 'kicked', text: '', logout: true });
+        return;
+      }
+    }
+  }
+
+  sendAccount(c: Conn, acc: Account) {
+    this.send(c, {
+      t: 'account', name: acc.name, email: acc.email, verified: acc.emailVerified, created: acc.created,
+      mail: REQUIRE_VERIFY, pending: this.auth.emailChange.get(acc.id)?.email || null,
+    });
+  }
+
+  createAndEnter(c: Conn, email: string, verified: boolean, name: string, passHash: string, salt: string, cls: string, color: string) {
+    const w = this.w;
+    if (w.byName.has(name.toLowerCase())) return this.send(c, { t: 'loginErr', text: 'That lord name is already taken' });
+    const acc = w.createAccount(name, passHash, salt, '', cls, color);
+    w.setEmail(acc, email, verified);
+    w.setToken(acc, newToken());
+    w.system(`🎺 ${acc.name} has arrived in the realm!`);
+    this.enter(c, acc);
+  }
+
+  enter(c: Conn, acc: Account) {
+    const w = this.w;
+    if (c.ws.readyState !== 1) return;
     const old = this.byAcc.get(acc.id);
     if (old && old !== c) { this.send(old, { t: 'kicked', text: 'Logged in from another window' }); old.acc = null; old.ws.close(); }
     c.acc = acc;
@@ -115,6 +250,7 @@ export class Net {
     this.send(c, {
       t: 'welcome', id: acc.id, seed: w.seed, R: w.R, token: acc.token, name: acc.name, time: w.time,
       x: p.x, y: p.y, isNew: acc.rt.bids.size === 0 && acc.kills === 0 && acc.xp < 20,
+      needsEmail: !acc.email || (REQUIRE_VERIFY && !acc.emailVerified),
     });
     this.sendMe(c);
     this.sendLeaderboard(c);
@@ -123,7 +259,11 @@ export class Net {
 
   handle(c: Conn, msg: any) {
     const w = this.w;
-    if (msg.t === 'login') return this.login(c, msg);
+    if (['login', 'register', 'verify', 'resend', 'forgot', 'reset'].includes(msg.t)) {
+      if (c.acc) return;
+      void this.authMsg(c, msg);
+      return;
+    }
     if (msg.t === 'ping') return this.send(c, { t: 'pong', c: msg.c, tm: w.time });
     const acc = c.acc;
     if (!acc) return;
@@ -143,7 +283,13 @@ export class Net {
         if (err) this.err(c, err);
         return;
       }
-      case 'upgrade': return this.err(c, upgradeBuilding(w, acc, num(msg.id)));
+      case 'upgrade': {
+        const e = upgradeBuilding(w, acc, num(msg.id));
+        if (e) return this.err(c, e);
+        const b = w.buildings.get(num(msg.id));
+        if (b && b.type !== 'keep') this.send(c, { t: 'toast', text: `🔨 Upgrading ${b.def.name} to level ${b.level}`, kind: 'good' });
+        return;
+      }
       case 'repair': return this.err(c, repairBuilding(w, acc, num(msg.id)));
       case 'demolish': return this.err(c, demolishBuilding(w, acc, num(msg.id)));
       case 'buy': {
@@ -152,6 +298,7 @@ export class Net {
         this.sendMe(c);
         return;
       }
+      case 'forge': this.err(c, forgeWeapon(w, acc, String(msg.op), String(msg.id))); this.sendMe(c); return;
       case 'equip': this.err(c, equip(acc, num(msg.slot), String(msg.id || ''))); this.sendMe(c); return;
       case 'weapon': switchWeapon(w, acc, String(msg.id)); this.sendMe(c); return;
       case 'ab': if (p) this.err(c, useAbility(w, p, num(msg.slot) | 0, num(msg.x), num(msg.y))); return;
@@ -165,6 +312,12 @@ export class Net {
       case 'trade': this.err(c, trade(w, acc, String(msg.res), num(msg.amount), msg.dir === 'buy' ? 'buy' : 'sell')); this.sendMe(c); return;
       case 'bounty': return this.err(c, placeBounty(w, acc, String(msg.name), num(msg.amount)));
       case 'give': return this.err(c, give(w, acc, String(msg.name), String(msg.res), num(msg.amount)));
+      case 'acct': {
+        if (c.busy) return;
+        c.busy = true;
+        this.acctOp(c, acc, msg).catch(e => console.error('acct error', e)).finally(() => { c.busy = false; });
+        return;
+      }
     }
   }
 
@@ -262,7 +415,7 @@ export class Net {
       if (q.id !== acc.id && q.cloakUntil > t && !w.friendly(acc.id, q.id) && me.eagleUntil <= t && Math.hypot(q.x - me.x, q.y - me.y) > 90) continue;
       need(q.id);
       ps.push([q.id, Math.round(q.x), Math.round(q.y), Math.round(q.angle * 100), Math.ceil(q.hp), q.maxHp, this.flags(q),
-        WEAPON_INDEX[q.acc.weapon] ?? 0, Math.min(999, Math.round((t - q.swingT) * 100))]);
+        (WEAPON_INDEX[q.acc.weapon] ?? 0) | ((q.acc.forge[q.acc.weapon] || 0) << 4), Math.min(999, Math.round((t - q.swingT) * 100))]);
     }
     const ms: number[][] = [];
     for (const m of w.mHash.queryRect(x0, y0, x1, y1))
@@ -327,7 +480,7 @@ export class Net {
       t: 'me', res: round(acc.res as any), caps: round(rt.caps as any), inc: round(rt.income as any), upk: +rt.upkeep.toFixed(2),
       pow: [Math.round(rt.powerProd), Math.round(rt.powerCons)], eff: +rt.eff.toFixed(2),
       xp: acc.xp, lvl: acc.level, xpCur: xpForLevel(acc.level), xpNext: acc.level >= MAX_LEVEL ? acc.xp : xpForLevel(acc.level + 1),
-      weapons: acc.weapons, weapon: acc.weapon, armor: acc.armor, abilities: acc.abilities, slots: acc.slots, cds,
+      weapons: acc.weapons, weapon: acc.weapon, forge: acc.forge, armor: acc.armor, abilities: acc.abilities, slots: acc.slots, cds,
       potions: acc.potions, bombs: acc.bombs, shield: p ? Math.max(0, Math.round(p.shieldUntil - t)) : 0,
       keep: keep ? { id: keep.id, tx: keep.tx, ty: keep.ty, level: keep.level, r: keepRadius(keep.level) } : null,
       nw: Math.round(rt.nw), rank: rt.rank, bounty: Math.round(acc.bounty), royal: rt.royalBounty, cls: acc.cls,
@@ -349,8 +502,9 @@ export class Net {
   sendMinimap(c: Conn) {
     const w = this.w, acc = c.acc!;
     const keeps: number[][] = [];
-    for (const k of w.keeps) {
-      keeps.push([Math.round((k.tx + 1.5) * TILE), Math.round((k.ty + 1.5) * TILE), keepRadius(k.level), k.owner]);
+    for (const k of w.claims) {
+      const [cx, cy, r] = w.claimOf(k);
+      keeps.push([Math.round(cx * TILE), Math.round(cy * TILE), r, k.owner, k.type === 'keep' ? 0 : 1]);
     }
     const mine: number[][] = [];
     for (const id of acc.rt.bids) { const b = w.buildings.get(id); if (b) mine.push([b.tx, b.ty, b.def.w, b.def.h]); }

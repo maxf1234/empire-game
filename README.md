@@ -18,8 +18,20 @@ Environment variables:
 | `BOTS` | 10 | number of AI lords that keep the world alive |
 | `SAVE_FILE` | `data/world.json` | world save file (saved every 60s and on shutdown) |
 | `ADMIN_PASS` | – | enables the `/admin <pass>` chat command |
+| `SMTP_URL` | – | e.g. `smtps://user:pass@smtp.example.com:465`. Without it, emails (codes) are printed to the server log instead |
+| `MAIL_FROM` | `Empire <no-reply@localhost>` | sender address for emails |
+| `PUBLIC_URL` | – | your game's URL, linked in emails |
+| `REQUIRE_EMAIL_VERIFY` | `1` if `SMTP_URL` set | require a 6-digit email code before a new account can play |
+| `TRUST_PROXY` | – | set to `1` behind a reverse proxy (Caddy, Fly, Render) so rate limits use the real client IP |
+| `ECONOMY_SPEED` | 1 | global pace of production and upkeep (0.5 = everything takes twice as long) |
 
 Other scripts: `npm run typecheck` and `npm test`. The test is a headless 8-minute world simulation with bots, plus a save/load round-trip.
+
+## Accounts
+
+Players sign up with **email + lord name + password** (8+ characters, hashed with scrypt). With `SMTP_URL` configured, new accounts confirm their email with a 6-digit code. Players can reset a forgotten password by email, and can change their email or password, or sign out everywhere, from the 👤 Account panel. Logins, sign-ups and outgoing emails are rate-limited. Emails are never shown to other players.
+
+For transactional email, any SMTP provider works (Resend, Postmark, Amazon SES, Mailgun, Brevo...).
 
 ## Architecture
 
@@ -44,9 +56,12 @@ Other scripts: `npm run typecheck` and `npm test`. The test is a headless 8-minu
   * Most buildings consume power. If demand exceeds supply, every consumer in your empire slows down proportionally, so windmills, watermills and mana shrines are prime raid targets.
   * Placement rules reward geography: lumber mills near forest, quarries near hills, mines on ore veins, watermills by water.
 
+* **Growing:** upgrade any building (right-click it, or hover it and press **U**). **Outposts** 🚩 claim new land around themselves. Chain them outward from your border; each Keep level allows one more.
+
 ### Combat and progression
 
-* **Combat:** 7 weapons, 5 armors, 13 abilities, potions and fire bombs.
+* **Combat:** 9 weapons, 5 armors, 13 abilities, potions and fire bombs.
+  * **The Forge (G):** a Blacksmith forges weapons the shop doesn't sell, including the life-stealing Runeblade and the chain-lightning Stormbow. It also tempers any weapon from +1 up to +5 Legendary (+10% damage per level, with a visible glow). Higher tiers need a higher-level Blacksmith.
   * Monsters get stronger toward the world's edge.
   * Barracks train footmen, and towers defend territory automatically.
 * **Death:**

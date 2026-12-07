@@ -1,5 +1,6 @@
+import { TILE } from '../shared/constants';
 import {
-  WEAPON_BY_ID, ARMOR_BY_ID, ABILITY_BY_ID, CONSUMABLES, canAfford, payCost, RES, ResName, ARMORS,
+  WEAPON_BY_ID, FORGE_MAX, FORGE_NAMES, forgeCost, ARMOR_BY_ID, ABILITY_BY_ID, CONSUMABLES, canAfford, payCost, RES, ResName, ARMORS,
 } from '../shared/defs';
 import type { World } from './world';
 import type { Account } from './types';
@@ -20,6 +21,7 @@ export function buy(w: World, acc: Account, kind: string, id?: string, n = 1): s
       const wd = WEAPON_BY_ID[id || ''];
       if (!wd) return 'Unknown weapon';
       if (acc.weapons.includes(wd.id)) return 'Already owned';
+      if (wd.smith) return `The ${wd.name} must be forged at your Blacksmith`;
       if (acc.level < wd.level) return `Requires level ${wd.level}`;
       if (!canAfford(acc.res, wd.cost)) return 'Not enough resources';
       payCost(acc.res, wd.cost);
@@ -129,4 +131,47 @@ export function give(w: World, acc: Account, name: string, res: string, amount: 
   target.res[r] += amount;
   w.toast(target.id, `🎁 ${acc.name} gave you ${amount} ${res}.`, 'good');
   return null;
+}
+
+/**
+ * The Forge: craft Blacksmith-only weapons and temper owned weapons to masterwork levels.
+ * Requires standing in your own territory with a working Blacksmith of high enough level.
+ */
+export function forgeWeapon(w: World, acc: Account, op: string, id: string): string | null {
+  const wd = WEAPON_BY_ID[id];
+  if (!wd) return 'Unknown weapon';
+  const p = w.players.get(acc.id);
+  if (!acc.bot && (!p || !w.inTerritoryOf(Math.floor(p.x / TILE), Math.floor(p.y / TILE), acc.id)))
+    return 'You must be inside your own territory to use your forge';
+  const smith = acc.rt.smith;
+  if (smith <= 0) return 'Build a Blacksmith first (needs Keep level 2), and keep it powered';
+  if (op === 'craft') {
+    if (!wd.smith) return 'Buy this weapon in the shop';
+    if (acc.weapons.includes(wd.id)) return 'Already owned';
+    if (smith < wd.smith) return `Requires a level ${wd.smith} Blacksmith`;
+    if (acc.level < wd.level) return `Requires level ${wd.level}`;
+    if (!canAfford(acc.res, wd.cost)) return 'Not enough resources';
+    payCost(acc.res, wd.cost);
+    acc.weapons.push(wd.id);
+    acc.weapon = wd.id;
+    acc.rt.infoVer++;
+    w.toast(acc.id, `⚒️ You forged a ${wd.name}!`, 'good');
+    return null;
+  }
+  if (op === 'temper') {
+    if (!acc.weapons.includes(wd.id)) return 'You do not own that weapon';
+    const cur = acc.forge[wd.id] || 0;
+    if (cur >= FORGE_MAX) return 'Already Legendary';
+    const next = cur + 1;
+    if (smith < next) return `Requires a level ${next} Blacksmith`;
+    const cost = forgeCost(wd, next);
+    if (!canAfford(acc.res, cost)) return 'Not enough resources';
+    payCost(acc.res, cost);
+    acc.forge[wd.id] = next;
+    acc.rt.infoVer++;
+    w.toast(acc.id, `⚒️ ${FORGE_NAMES[next]} ${wd.name} (+${next})!`, 'good');
+    if (next === FORGE_MAX && !acc.bot) w.system(`⚒️ ${acc.name} has forged a Legendary ${wd.name}!`);
+    return null;
+  }
+  return 'Unknown forge action';
 }

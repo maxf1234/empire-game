@@ -15,17 +15,67 @@
   <div class="login-card">
     <h1>EMPIRE</h1>
     <div class="tagline">Build. Conquer. Survive. A realm that never sleeps.</div>
-    <div class="fields">
-      <input id="lname" placeholder="Your name" maxlength="16" autocomplete="username">
-      <input id="lpass" type="password" placeholder="Password" maxlength="64" autocomplete="current-password">
+    <div id="auth-tabs" class="atabs">
+      <button data-tab="signin" class="on">Sign in</button>
+      <button data-tab="register">Create account</button>
     </div>
-    <div class="label">Choose your path</div>
-    <div id="classes"></div>
-    <div class="label">Your banner</div>
-    <div id="colors"></div>
-    <button id="play">⚔️ Enter the Realm</button>
+
+    <form class="pane" data-pane="continue" onsubmit="return false">
+      <div class="welcome-back">Welcome back, <b id="cont-name"></b></div>
+      <button class="primary" id="cont-go">⚔️ Enter the Realm</button>
+      <div class="links"><a href="#" id="cont-switch">Use another account</a></div>
+    </form>
+
+    <form class="pane" data-pane="signin" onsubmit="return false">
+      <div class="fields col">
+        <input id="lid" placeholder="Email or lord name" maxlength="254" autocomplete="username">
+        <input id="lpass" type="password" placeholder="Password" maxlength="128" autocomplete="current-password">
+      </div>
+      <button class="primary" id="signin-go">⚔️ Enter the Realm</button>
+      <div class="links"><a href="#" id="to-forgot">Forgot password?</a> · <a href="#" id="to-register">New here? Create an account</a></div>
+    </form>
+
+    <form class="pane" data-pane="register" onsubmit="return false">
+      <div class="fields grid2">
+        <input id="remail" type="email" placeholder="Email address" maxlength="254" autocomplete="email">
+        <input id="rname" placeholder="Lord name (shown to everyone)" maxlength="16" autocomplete="nickname">
+        <input id="rpass" type="password" placeholder="Password (8+ characters)" maxlength="128" autocomplete="new-password">
+        <input id="rpass2" type="password" placeholder="Repeat password" maxlength="128" autocomplete="new-password">
+      </div>
+      <div class="label">Choose your path</div>
+      <div id="classes"></div>
+      <div class="label">Your banner</div>
+      <div id="colors"></div>
+      <label class="agree"><input type="checkbox" id="ragree"> I will play fair: no cheating, bots or abuse of other players.</label>
+      <button class="primary" id="register-go">👑 Found my Dynasty</button>
+    </form>
+
+    <form class="pane" data-pane="verify" onsubmit="return false">
+      <div class="note-text" id="verify-text"></div>
+      <input id="vcode" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••">
+      <button class="primary" id="verify-go">✔ Confirm</button>
+      <div class="links"><a href="#" id="verify-resend">Send a new code</a> · <a href="#" class="to-signin">Back</a></div>
+    </form>
+
+    <form class="pane" data-pane="forgot" onsubmit="return false">
+      <div class="note-text">Enter the email of your account and we'll send you a reset code.</div>
+      <div class="fields col"><input id="femail" type="email" placeholder="Email address" maxlength="254" autocomplete="email"></div>
+      <button class="primary" id="forgot-go">📜 Send reset code</button>
+      <div class="links"><a href="#" class="to-signin">Back to sign in</a></div>
+    </form>
+
+    <form class="pane" data-pane="reset" onsubmit="return false">
+      <div class="note-text" id="reset-text"></div>
+      <div class="fields col">
+        <input id="xcode" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••">
+        <input id="xpass" type="password" placeholder="New password (8+ characters)" maxlength="128" autocomplete="new-password">
+      </div>
+      <button class="primary" id="reset-go">🔑 Set new password</button>
+      <div class="links"><a href="#" class="to-signin">Back to sign in</a></div>
+    </form>
+
     <div id="lerr"></div>
-    <div class="hint">A new name creates a new lord. Use the same name and password to return.</div>
+    <div class="hint">Your email is never shown to other players.</div>
   </div>
 </div>
 
@@ -45,6 +95,7 @@
     <button id="menu-ranks" title="Rankings (Tab)">🏆<span>Tab</span></button>
     <button id="menu-map" title="World map (M)">🗺️<span>M</span></button>
     <button id="menu-help" title="How to play (H)">📜<span>H</span></button>
+    <button id="menu-account" title="Account">👤</button>
     <button id="menu-sound" title="Sound">🔊</button>
     <button id="menu-music" title="Music">🎵</button>
   </div>

@@ -1,7 +1,7 @@
 import { TILE, DAY_LENGTH, SAFE_RADIUS_TILES, F_SHIELD, F_CLOAK, F_IRONSKIN, F_CROWN, F_TRAITOR, F_DEAD, F_RECALL,
   F_WARCRY, F_BOUNTY, F_REVOLT_TARGET, F_HASTE, F_SLOW, F_PILLAGE,
   BF_CONSTRUCTING, BF_DISABLED, BF_UNPOWERED, BF_BLACKOUT, BF_COLLAPSING } from '../../shared/constants';
-import { PROJ_TYPES, BuildingDef, CLASS_BY_ID, MONSTERS } from '../../shared/defs';
+import { PROJ_TYPES, BuildingDef, CLASS_BY_ID, MONSTERS, claimRadius } from '../../shared/defs';
 import { smoothstep, hash2 } from '../../shared/noise';
 import type { GameState, CBuilding } from '../state';
 import { TerrainRenderer, TreeObj } from './terrain';
@@ -395,8 +395,14 @@ export class Renderer {
     if (flags & F_WARCRY && Math.random() < 0.2) fx.spawn({ x: x + (Math.random() - 0.5) * 20, y: y - 5, vy: -40, life: 0.5, max: 0.5, size: 2, kind: 1, color: '#ffb030' });
     if (flags & F_HASTE && moving && Math.random() < 0.4) fx.spawn({ x, y: y + 10, vx: -Math.cos(a) * 30, vy: -Math.sin(a) * 30, life: 0.4, max: 0.4, size: 3, grow: 4, kind: 2, color: 'rgba(220,220,220,0.5)' });
     if (flags & F_PILLAGE && Math.random() < 0.3) fx.spawn({ x: x + (Math.random() - 0.5) * 20, y: y - 10, vy: -30, life: 0.5, max: 0.5, size: 2, kind: 1, color: '#ffd34d' });
+    const forged = weapon >> 4;
+    weapon &= 15;
+    if (forged >= 3 && Math.random() < 0.06 * forged && alpha > 0.3) {
+      const c = forged >= 5 ? '#ffcf4a' : forged >= 4 ? '#c08aff' : '#8fd8ff';
+      fx.spawn({ x: x + Math.cos(a) * 26 + (Math.random() - 0.5) * 10, y: y + Math.sin(a) * 20 + (Math.random() - 0.5) * 10, vy: -25, life: 0.5, max: 0.5, size: 2.2, kind: 1, color: c });
+    }
     drawCharacter(ctx, x, y, a, {
-      color: col, armor: info?.armor || 0, cls: info?.cls || 'knight', weapon, swing, walk, moving, alpha, skin: id % 5,
+      color: col, armor: info?.armor || 0, cls: info?.cls || 'knight', weapon, swing, walk, moving, alpha, skin: id % 5, forged,
     });
     if (flags & F_IRONSKIN) {
       ctx.strokeStyle = 'rgba(200,210,230,0.8)'; ctx.lineWidth = 2.5;
@@ -484,6 +490,11 @@ export class Renderer {
         const label = `${b.def.name} Lv${b.level}${info ? ` · ${info.name}` : ''}`;
         ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.85)'; ctx.strokeText(label, x, y - 30);
         ctx.fillStyle = '#ffe9b0'; ctx.fillText(label, x, y - 30);
+        if (b.owner === st.myId && v.hover === b.id) {
+          ctx.font = '10px Georgia, serif';
+          const hint = 'Right-click: manage · U: upgrade';
+          ctx.strokeText(hint, x, y - 44); ctx.fillStyle = '#c9e8ff'; ctx.fillText(hint, x, y - 44);
+        }
       }
       // smoke and fire on damaged buildings
       if (b.hp < 55 && !(b.flags & BF_CONSTRUCTING) && Math.random() < 0.12) {
@@ -526,6 +537,14 @@ export class Renderer {
     if (g.def.turret) {
       ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.setLineDash([6, 6]);
       ctx.beginPath(); ctx.arc(x + W / 2, y + H / 2, g.def.turret.range, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+    }
+    const claim = claimRadius(g.def.id, 1);
+    if (claim) {
+      const col = this.st.infos.get(this.st.myId)?.color || '#ffffff';
+      ctx.fillStyle = col; ctx.globalAlpha = 0.1;
+      ctx.beginPath(); ctx.arc(x + W / 2, y + H / 2, claim * TILE, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 0.8; ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.setLineDash([12, 8]); ctx.stroke(); ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
     }
     if (g.def.ruleRadius) {
       const r = g.def.ruleRadius;
