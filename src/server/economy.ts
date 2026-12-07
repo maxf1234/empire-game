@@ -2,7 +2,7 @@
 // keep the richest player in check.
 import { TILE } from '../shared/constants';
 import {
-  RES, emptyRes, buildingValue, levelMult, netWorthValue, CLASS_BY_ID, Res, UNITS, UNIT_CART,
+  RES, emptyRes, buildingValue, levelMult, netWorthValue, CLASS_BY_ID, Res, UNITS, UNIT_CART, keepTrickle,
 } from '../shared/defs';
 import { REGION_TYPES, regionTypeAt } from '../shared/terrain';
 import { mods, depotsOf, isRemote, stockGoods } from './army';
@@ -92,6 +92,14 @@ export function economyTick(w: World) {
       }
       if (isRemote(w, depots, b)) stockGoods(w, acc, b, out, depots);
       else for (const k of RES) direct[k] += out[k];
+    }
+    // the Keep's peddlers slowly bring in whatever the empire can't make itself (e.g. crystal far from the Crystal Wastes)
+    if (rt.keep && !rt.keep.buildEnd) {
+      for (const k of RES) {
+        if (income[k] > 0) continue;
+        const v = keepTrickle(k, rt.keep.level) * ECONOMY_SPEED * m.all;
+        if (v > 0) { direct[k] += v; income[k] += v; }
+      }
     }
     const online = w.players.has(acc.id);
     if (online) { direct.gold += ECONOMY_SPEED; income.gold += ECONOMY_SPEED; } // the steady trickle every citizen earns while present

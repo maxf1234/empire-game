@@ -304,6 +304,9 @@ export const UNITS: UnitDef[] = [
   { id: 'cart', name: 'Caravan', icon: '🛒', hp: 140, dmg: 0, rate: 1, speed: 85, range: 0, bld: 0, cost: {}, food: 0, pop: 0, train: 0, barracks: 99, desc: 'Carries goods to a depot.' },
 ];
 export const UNIT_CART = 4;
+/** Peddlers' trickle: the Keep slowly gathers any resource your empire doesn't produce itself (per second, before ECONOMY_SPEED). */
+export const KEEP_TRICKLE: Partial<Record<ResName, number>> = { wood: 0.15, stone: 0.15, food: 0.15, iron: 0.06, crystal: 0.02 };
+export function keepTrickle(k: ResName, keepLevel: number): number { return (KEEP_TRICKLE[k] || 0) * (1 + 0.25 * (keepLevel - 1)); }
 export const UNIT_BY_ID: Record<string, UnitDef> = Object.fromEntries(UNITS.map(u => [u.id, u]));
 /** Max soldiers per barracks level (population is the other limit). */
 export function armyCap(barracksLevels: number): number { return 4 * barracksLevels; }

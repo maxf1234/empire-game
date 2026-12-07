@@ -151,3 +151,14 @@ test('army selection, squads, orders and stances', async () => {
   const dist = sq2.map(f => Math.hypot(f.x - f.ox, f.y - f.oy));
   assert.ok(dist.every(d => d < 60), `spread soldiers reached their spots (${dist.map(Math.round)})`);
 });
+
+test('the keep trickles in resources the empire does not produce', () => {
+  const { w, acc } = setup();
+  for (const k of Object.keys(acc.res) as (keyof typeof acc.res)[]) acc.res[k] = 0;
+  economyTick(w);
+  assert.ok(acc.rt.income.crystal > 0, 'crystal trickles in without a crystal mine');
+  assert.ok(acc.rt.income.iron > 0, 'iron trickles in without a mine');
+  const before = acc.res.crystal;
+  economyTick(w);
+  assert.ok(acc.res.crystal > before);
+});

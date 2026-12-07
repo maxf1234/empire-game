@@ -72,6 +72,7 @@ The button then appears on the sign-in and sign-up screens. The server verifies 
 * **Regions:** the map is split into named regions: Fertile Vale, Old Forest, Stonelands, Iron Hills, Golden Reach and Crystal Wastes.
   * Each region boosts one kind of production.
   * Crystal exists *only* in the rare Crystal Wastes.
+* **Keep trickle:** the Keep slowly gathers any resource your empire doesn't produce at all, so nobody is locked out of crystal or iron. The rate scales with Keep level. Wood, stone and food come at about 0.15/s, iron at 0.06/s and crystal at 0.02/s, before `ECONOMY_SPEED`.
 * **Caravans:** producers more than 7 tiles from a depot (the Keep or a Warehouse) stockpile their goods 📦 and send them home by cart. Anyone who destroys a cart takes its cargo.
 * **Build times** are measured in minutes and grow with level.
 * **Growing:** upgrade any building (right-click it, or hover it and press **U**). **Outposts** 🚩 claim new land around themselves. Chain them outward from your border; each Keep level allows one more.

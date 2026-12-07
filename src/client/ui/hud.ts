@@ -1,7 +1,7 @@
 import {
   BUILDINGS, BUILDING_BY_ID, BuildingDef, RES, RES_INFO, WEAPONS, WEAPON_BY_ID, ARMORS, ARMOR_BY_ID, ABILITIES, ABILITY_BY_ID,
   CLASSES, CONSUMABLES, Cost, canAfford, costString, upgradeCost, levelMult, hpMult, keepRadius, outpostRadius, maxOutposts, ruleMatches, scaleCost, FORGE_MAX, FORGE_NAMES, FORGE_BONUS, forgeCost,
-  CLASS_BY_ID, MONSTERS, PLAYER_COLORS, Res, UNITS, UNIT_BY_ID, TECHS, TECH_TIERS, MATERIALS, forgeMats, DEPOT_RANGE,
+  CLASS_BY_ID, MONSTERS, PLAYER_COLORS, Res, UNITS, UNIT_BY_ID, keepTrickle, TECHS, TECH_TIERS, MATERIALS, forgeMats, DEPOT_RANGE,
 } from '../../shared/defs';
 import { TILE, CLAN_COST, MAX_CLAN, SAFE_RADIUS_TILES, MAX_BUILDING_LEVEL, BF_CONSTRUCTING, BF_CUTOFF, BF_STOCK, BF_UNSTAFFED } from '../../shared/constants';
 import { T, TILE_INFO, REGION_TYPES, regionAt } from '../../shared/terrain';
@@ -620,6 +620,7 @@ export class UI {
     else if (b.def.power < 0) stats.push(`⚡ uses ${Math.round(-b.def.power * (1 + 0.25 * (b.level - 1)))}`);
     if (b.def.turret) stats.push(`🎯 ${Math.round(b.def.turret.dmg * lm)} dmg, range ${Math.round(b.def.turret.range * (1 + 0.04 * (b.level - 1)))}`);
     if (b.def.storage) stats.push(`📦 +${fmt((b.def.storage.gold || 0) * lm)} gold storage`);
+    if (b.type === 'keep') stats.push(`🧺 peddlers slowly bring ${RES.filter(k => keepTrickle(k, b.level)).map(k => RES_INFO[k].icon).join('')} you don't produce yourself (rate shown in the top bar)`);
     if (b.type === 'keep') stats.push(`🗺️ territory radius ${keepRadius(b.level)} tiles · ${maxOutposts(b.level)} outposts allowed`);
     if (b.type === 'outpost') stats.push(`🚩 claims radius ${outpostRadius(b.level)} tiles${b.level < MAX_BUILDING_LEVEL ? ` (→ ${outpostRadius(b.level + 1)} next level)` : ''}`);
     if (b.type === 'blacksmith') stats.push(`⚒️ forges weapons up to +${b.level}`);
@@ -1024,6 +1025,8 @@ function helpHtml(): string {
   <h3>The Forge</h3>
   <p>Build a <b>Blacksmith</b> and press <b>G</b>. Forge weapons the shop doesn't sell (Crossbow, Fire Staff, Warhammer, the life-stealing <b>Runeblade</b>, the chain-lightning <b>Stormbow</b>) and temper any weapon from +1 up to <b>+5 Legendary</b> (+10% damage per level). Higher tiers need a higher-level Blacksmith.</p>
   <p>Everything you own sits in a persistent world that runs 24/7, even while you're offline. Defend it with towers, walls, footmen and allies.</p>
+  <h3>Resources you can't produce</h3>
+  <p>Your <b>Keep</b> slowly gathers every resource your empire doesn't make itself (more at higher Keep levels) — even crystal far from the Crystal Wastes. For more, buy it with gold at the <b>Market (V)</b>, raid enemy caravans, trade with clanmates, or push outposts toward the right region.</p>
   <h3>People, Regions &amp; Caravans</h3>
   <p>Every building needs <b>👷 workers</b> and every soldier a bed: build <b>Houses</b> or production falls. The map is split into <b>regions</b> — Fertile Vales, Old Forests, Stonelands, Iron Hills, Golden Reaches and the rare <b>Crystal Wastes</b>, the only place crystal exists. Your current region shows under the minimap.</p>
   <p>Buildings more than ${DEPOT_RANGE} tiles from your Keep or a <b>Warehouse</b> can't deliver directly: their goods pile up 📦 and leave by <b>🛒 caravan</b>. Caravans can be ambushed — whoever destroys one steals its cargo. Build Warehouses near remote fields, and guard your roads.</p>
