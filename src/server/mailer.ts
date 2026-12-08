@@ -18,25 +18,91 @@ function smtpOptions(url: string) {
   };
 }
 
+/**
+ * Gmail API over HTTPS (port 443) — for hosts like Railway that block SMTP ports.
+ * Needs an OAuth client and a refresh token with the gmail.send scope (see README).
+ */
+const GMAIL = {
+  id: process.env.GMAIL_CLIENT_ID || '', secret: process.env.GMAIL_CLIENT_SECRET || '', refresh: process.env.GMAIL_REFRESH_TOKEN || '',
+};
+const gmailOn = !!(GMAIL.id && GMAIL.secret && GMAIL.refresh);
+let gmailToken = { value: '', expires: 0 };
+const composer = nodemailer.createTransport({ streamTransport: true, buffer: true });
+
+async function gmailAccessToken(): Promise<string> {
+  if (gmailToken.value && Date.now() < gmailToken.expires - 60_000) return gmailToken.value;
+  const r = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST', signal: AbortSignal.timeout(15_000),
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: GMAIL.id, client_secret: GMAIL.secret, refresh_token: GMAIL.refresh, grant_type: 'refresh_token' }),
+  });
+  const j = await r.json() as { access_token?: string; expires_in?: number; error?: string; error_description?: string };
+  if (!r.ok || !j.access_token) throw new Error(`Google refused the refresh token: ${j.error || r.status} ${j.error_description || ''}`.trim());
+  gmailToken = { value: j.access_token, expires: Date.now() + (j.expires_in || 3600) * 1000 };
+  return gmailToken.value;
+}
+
+async function sendGmail(to: string, subject: string, text: string, html: string): Promise<boolean> {
+  try {
+    const info = await composer.sendMail({ from: FROM, to, subject, text, html });
+    const raw = (info.message as Buffer).toString('base64url');
+    const r = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+      method: 'POST', signal: AbortSignal.timeout(15_000),
+      headers: { Authorization: `Bearer ${await gmailAccessToken()}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ raw }),
+    });
+    if (!r.ok) { console.error('[mail] Gmail API refused:', r.status, (await r.text()).slice(0, 300)); return false; }
+    return true;
+  } catch (e) {
+    console.error('[mail] Gmail API send failed:', (e as Error).message);
+    return false;
+  }
+}
+
 /** Resend's HTTPS API — works on hosts that block outgoing SMTP ports (many PaaS free tiers do). */
 const RESEND_API_KEY = process.env.RESEND_API_KEY || '';
 
 // fail fast: an unreachable mail server must not leave a player staring at a spinner for minutes
-const transport = SMTP_URL && !RESEND_API_KEY
-  ? nodemailer.createTransport({ ...smtpOptions(SMTP_URL), connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 15_000 })
-  : null;
-export const mailEnabled = !!transport || !!RESEND_API_KEY;
+// Hosts often block one SMTP port but not the other, so also try the alternative (465 implicit TLS <-> 587 STARTTLS).
+const TIMEOUTS = { connectionTimeout: 8_000, greetingTimeout: 8_000, socketTimeout: 15_000 };
+const transports = SMTP_URL && !RESEND_API_KEY && !gmailOn ? (() => {
+  const base = smtpOptions(SMTP_URL);
+  const alt = base.port === 465 ? { ...base, port: 587, secure: false } : base.port === 587 ? { ...base, port: 465, secure: true } : null;
+  return [base, alt].filter(Boolean).map(o => ({ port: o!.port, t: nodemailer.createTransport({ ...o!, ...TIMEOUTS, requireTLS: !o!.secure }) }));
+})() : [];
+let active = 0;   // index of the transport that last worked
+const transport = transports[0]?.t || null;
+export const mailEnabled = !!transport || !!RESEND_API_KEY || gmailOn;
+const isAuthError = (e: unknown) => (e as { code?: string }).code === 'EAUTH';
 
 /** Check the mail setup once at startup so problems show up in the log right away. */
 export function checkMail() {
+  if (gmailOn) {
+    gmailAccessToken().then(() => console.log('[mail] Gmail API ready'), e => console.error(`[mail] Gmail API check FAILED: ${(e as Error).message}`));
+    return;
+  }
   if (RESEND_API_KEY) { console.log('[mail] sending through the Resend API'); return; }
   if (!transport) { console.log('[mail] no SMTP_URL — dev mode: emails are printed to this log'); return; }
-  transport.verify().then(
-    () => console.log('[mail] SMTP connection OK'),
+  (async () => {
+    let last: Error & { code?: string } = new Error('no transport');
+    for (let i = 0; i < transports.length; i++) {
+      try {
+        await transports[i].t.verify();
+        active = i;
+        console.log(`[mail] SMTP connection OK (port ${transports[i].port})`);
+        return;
+      } catch (e) {
+        last = e as Error & { code?: string };
+        console.error(`[mail] port ${transports[i].port}: ${last.message}`);
+        if (isAuthError(e)) break;
+      }
+    }
+    throw last;
+  })().catch(
     (e: Error & { code?: string }) => {
-      console.error(`[mail] SMTP check FAILED: ${e.message}`);
+      console.error(`[mail] SMTP check FAILED: ${e.message}. New players will be let in without an emailed code until this is fixed.`);
       if (e.code === 'EAUTH') console.error('[mail] Login refused: check the username (with %40 for @) and the app password.');
-      else console.error('[mail] Could not reach the mail server. Many hosts block outgoing SMTP — use RESEND_API_KEY instead (see README).');
+      else console.error('[mail] Could not reach the mail server. Your host probably blocks outgoing SMTP (Railway does below the Pro plan) — use the Gmail API variables instead (see README).');
     });
 }
 
@@ -72,18 +138,24 @@ function layout(title: string, bodyHtml: string): string {
 }
 
 export async function sendMail(to: string, subject: string, text: string, html: string): Promise<boolean> {
+  if (gmailOn) return sendGmail(to, subject, text, html);
   if (RESEND_API_KEY) return sendResend(to, subject, text, html);
   if (!transport) {
     console.log(`[mail:dev] To: ${to}\n  Subject: ${subject}\n  ${text.replace(/\n/g, '\n  ')}`);
     return true;
   }
-  try {
-    await transport.sendMail({ from: FROM, to, subject, text, html });
-    return true;
-  } catch (e) {
-    console.error('[mail] send failed:', (e as Error).message);
-    return false;
+  for (let k = 0; k < transports.length; k++) {
+    const i = (active + k) % transports.length;
+    try {
+      await transports[i].t.sendMail({ from: FROM, to, subject, text, html });
+      if (i !== active) { active = i; console.log(`[mail] switched to port ${transports[i].port}`); }
+      return true;
+    } catch (e) {
+      console.error(`[mail] send failed (port ${transports[i].port}):`, (e as Error).message);
+      if (isAuthError(e)) return false;
+    }
   }
+  return false;
 }
 
 export function codeMail(kind: 'verify' | 'reset' | 'change', name: string, code: string) {

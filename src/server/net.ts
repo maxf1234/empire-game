@@ -140,6 +140,11 @@ export class Net {
         const cls = String(msg.cls || 'knight'), color = String(msg.color || '');
         if (REQUIRE_VERIFY) {
           const err = await auth.startRegistration(c.ip, email, name, passHash, salt, cls, color);
+          if (err && auth.lastMailDown) {
+            // the mail server is unreachable: don't lock players out — let them in and let them verify later
+            this.createAndEnter(c, email, false, name, passHash, salt, cls, color);
+            return this.send(c, { t: 'toast', text: "We couldn't send your email code right now — verify your email later from 👤 Account.", kind: 'info' });
+          }
           if (err) return fail(err);
           return this.send(c, { t: 'authStep', step: 'verify', email, text: `We sent a 6-digit code to ${email}. Enter it to found your dynasty.` });
         }

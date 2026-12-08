@@ -19,6 +19,7 @@ Environment variables. For local runs, copy `.env.example` to `.env` and fill it
 | `SAVE_FILE` | `data/world.json` | world save file (saved every 60s and on shutdown) |
 | `ADMIN_PASS` | – | enables the `/admin <pass>` chat command |
 | `SMTP_URL` | – | e.g. `smtps://user:pass@smtp.example.com:465`. Without it, emails (codes) are printed to the server log instead |
+| `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` | – | send email through the Gmail API over HTTPS. Use these on hosts that block SMTP, such as Railway below the Pro plan (see below) |
 | `RESEND_API_KEY` | – | send email through Resend's HTTPS API instead of SMTP. Use it when your host blocks outgoing SMTP ports; it overrides `SMTP_URL` |
 | `MAIL_FROM` | `Empire <no-reply@localhost>` | sender address for emails |
 | `PUBLIC_URL` | – | your game's URL, linked in emails |
@@ -34,6 +35,20 @@ Other scripts: `npm run typecheck` and `npm test`. The test is a headless 8-minu
 Players sign up with **email + lord name + password** (8+ characters, hashed with scrypt). With `SMTP_URL` configured, new accounts confirm their email with a 6-digit code. Players can reset a forgotten password by email, and can change their email or password, or sign out everywhere, from the 👤 Account panel. Logins, sign-ups and outgoing emails are rate-limited. Emails are never shown to other players.
 
 For transactional email, any SMTP provider works (Resend, Postmark, Amazon SES, Mailgun, Brevo...).
+
+**Gmail on hosts that block SMTP (e.g. Railway).** If the log shows `SMTP check FAILED: Connection timeout`, your host blocks email ports. Send through the Gmail API instead:
+
+1. In Google Cloud Console (the same project as Google sign-in is fine), go to *APIs & Services → Library* and enable the **Gmail API**.
+2. In *OAuth consent screen*, set the app up and **publish it ("In production")**. While it is in Testing mode, Google expires the token after 7 days.
+3. In *Credentials*, choose *Create credentials → OAuth client ID → Web application*. Add `https://developers.google.com/oauthplayground` as an *Authorized redirect URI*. Note the client ID and secret.
+4. Open https://developers.google.com/oauthplayground.
+   1. Click ⚙️ and tick *Use your own OAuth credentials*, then paste the ID and secret.
+   2. In *Input your own scopes*, enter `https://www.googleapis.com/auth/gmail.send`, then click *Authorize APIs*.
+   3. Sign in with the Gmail account that should send the mail. Continue past the "unverified app" warning; it is your own app.
+   4. Click *Exchange authorization code for tokens* and copy the **refresh token**.
+5. Set `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET` and `GMAIL_REFRESH_TOKEN`, plus `MAIL_FROM=Empire <that-address@gmail.com>`, and remove `SMTP_URL`. On startup, the log should say `[mail] Gmail API ready`.
+
+If email ever can't be sent, new players are let in without the code and can verify their email later from the 👤 Account panel.
 
 **Sign in with Google.** Set it up like this:
 

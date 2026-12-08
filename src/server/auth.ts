@@ -94,10 +94,15 @@ export class Auth {
     return timingSafeEqual(a, b) ? 'ok' : 'bad';
   }
 
+  /** Set when the last send failed because of the mail server (not a rate limit). */
+  lastMailDown = false;
   async sendCode(ip: string, to: string, kind: 'verify' | 'reset' | 'change', name: string, code: string): Promise<boolean> {
+    this.lastMailDown = false;
     if (!mailIpLimiter.hit(ip) || !mailToLimiter.hit(to)) return false;
     const m = codeMail(kind, name, code);
-    return sendMail(to, m.subject, m.text, m.html);
+    const ok = await sendMail(to, m.subject, m.text, m.html);
+    this.lastMailDown = !ok;
+    return ok;
   }
 
   emailTaken(email: string): boolean {
