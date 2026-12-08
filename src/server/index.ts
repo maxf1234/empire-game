@@ -28,7 +28,7 @@ else {
   world = new World((Math.random() * 2 ** 31) | 0);
   console.log(`New world with seed ${world.seed}`);
 }
-const w = world;
+let w = world;
 ensureBots(w, BOTS);
 economyTick(w);
 rankingTick(w);
@@ -56,6 +56,28 @@ const server = http.createServer(async (req, res) => {
 
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 8192 });
 const net = new Net(w, wss);
+
+/** Admin reset: back up the save, then start a fresh world (optionally keeping everyone's login). */
+net.onReset = async (keepAccounts: boolean) => {
+  try { await save(w, SAVE_FILE); await fs.copyFile(SAVE_FILE, `${SAVE_FILE}.bak-${new Date().toISOString().replace(/[:.]/g, '-')}`); }
+  catch (e) { console.error('[admin] backup before reset failed', e); }
+  const nw = new World((Math.random() * 2 ** 31) | 0);
+  if (keepAccounts) {
+    for (const a of w.accounts.values()) {
+      if (a.bot) continue;
+      const b = nw.createAccount(a.name, a.passHash, a.salt, a.token, a.cls, a.color);
+      if (a.email) nw.setEmail(b, a.email, a.emailVerified);
+      b.googleSub = a.googleSub; b.created = a.created;
+    }
+  }
+  ensureBots(nw, BOTS);
+  economyTick(nw);
+  rankingTick(nw);
+  net.swapWorld(nw, keepAccounts ? 'The realm has been reset! Sign in again to start your new dynasty.' : 'The realm has been reset and all accounts were cleared. Please create a new account.');
+  w = nw;
+  await save(w, SAVE_FILE).catch(e => console.error('save failed', e));
+  console.log(`[admin] world reset (${keepAccounts ? 'accounts kept' : 'accounts deleted'}), new seed ${nw.seed}`);
+};
 
 // Fixed-timestep loop with catch-up.
 const TICK_MS = 1000 / TICK_RATE;

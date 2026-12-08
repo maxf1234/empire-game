@@ -30,6 +30,18 @@ Environment variables. For local runs, copy `.env.example` to `.env` and fill it
 
 Other scripts: `npm run typecheck` and `npm test`. The test is a headless 8-minute world simulation with bots, plus a save/load round-trip.
 
+## Admin commands
+
+Set `ADMIN_PASS`, then type these in the in-game chat. The game handles them as commands and doesn't post them to chat.
+
+* `/admin <pass> reset world confirm`: new map. Every building, army, item and resource is wiped. Players keep their login (email, password, Google) and start over.
+* `/admin <pass> reset all confirm`: also deletes every account.
+* `/admin <pass> reset cancel`: stops a pending reset.
+
+Without `confirm`, the reset command only explains what it would do. With `confirm`, everyone online gets a 30-second warning first. The current save is backed up as `world.json.bak-<date>` next to it, so you can restore it by renaming the backup to `world.json` while the server is stopped.
+
+Other commands are `/admin <pass> give <name> <resource> <amount>`, `xp <name> <amount>` and `say <text>`.
+
 ## Accounts
 
 Players sign up with **email + lord name + password** (8+ characters, hashed with scrypt). With `SMTP_URL` configured, new accounts confirm their email with a 6-digit code. Players can reset a forgotten password by email, and can change their email or password, or sign out everywhere, from the 👤 Account panel. Logins, sign-ups and outgoing emails are rate-limited. Emails are never shown to other players.

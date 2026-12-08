@@ -34,10 +34,27 @@ export class Net {
   adminPass = process.env.ADMIN_PASS || '';
   auth: Auth;
 
+  /** Set by the server: wipes the world (keepAccounts: logins survive). */
+  onReset: ((keepAccounts: boolean) => void) | null = null;
+  private resetTimer: NodeJS.Timeout | null = null;
+
   constructor(public w: World, wss: WebSocketServer) {
     this.auth = new Auth(w);
     setInterval(() => this.auth.prune(), 60_000).unref();
     wss.on('connection', (ws, req) => this.onConnect(ws, req));
+    this.bindWorld(w);
+  }
+
+  /** Point the network layer at a (new) world. Everyone connected is sent back to the login screen. */
+  swapWorld(nw: World, text: string) {
+    for (const c of this.conns) { this.send(c, { t: 'kicked', text }); c.acc = null; c.ws.close(); }
+    this.byAcc.clear();
+    this.w = nw;
+    this.auth.w = nw;
+    this.bindWorld(nw);
+  }
+
+  private bindWorld(w: World) {
     w.sendTo = (id, msg) => { const c = this.byAcc.get(id); if (c) this.send(c, msg); };
     w.broadcast = msg => { const s = JSON.stringify(msg); for (const c of this.conns) if (c.acc) c.ws.send(s); };
     w.sendClan = (tag, msg) => {
@@ -415,7 +432,31 @@ export class Net {
         }
         if (sub === 'xp') { const t = w.byName.get(String(parts[3] || '').toLowerCase()); if (t) { w.addXp(t, Number(parts[4]) || 0); return reply('Done.'); } }
         if (sub === 'say') { w.system(`📜 ${parts.slice(3).join(' ')}`); return; }
-        return reply('admin: give <name> <res> <amt> | xp <name> <amt> | say <text>');
+        if (sub === 'reset') {
+          const mode = parts[3];
+          if (mode === 'cancel') {
+            if (!this.resetTimer) return reply('No reset is scheduled.');
+            clearTimeout(this.resetTimer); this.resetTimer = null;
+            w.system('✅ The reset of the realm was called off.');
+            return;
+          }
+          if (mode !== 'world' && mode !== 'all') {
+            return reply('admin reset world — new map; everyone keeps their login but starts over | reset all — also deletes every account | add "confirm" to do it | reset cancel');
+          }
+          if (parts[4] !== 'confirm') {
+            return reply(mode === 'world'
+              ? `This wipes the map, every building, army, item and resource. Players keep their login and start fresh. Type: /admin <pass> reset world confirm`
+              : `This deletes EVERYTHING including all ${[...w.accounts.values()].filter(a => !a.bot).length} accounts — everyone must sign up again. Type: /admin <pass> reset all confirm`);
+          }
+          if (this.resetTimer) return reply('A reset is already scheduled. /admin <pass> reset cancel to stop it.');
+          const keep = mode === 'world';
+          w.system(`⚠️ The admin is RESETTING THE REALM in 30 seconds${keep ? ' — your account stays, everything else starts over' : ' — all accounts will be deleted'}.`);
+          for (const s of [20, 10, 5]) setTimeout(() => { if (this.resetTimer) this.w.system(`⚠️ Realm reset in ${s}s…`); }, (30 - s) * 1000);
+          this.resetTimer = setTimeout(() => { this.resetTimer = null; this.onReset?.(keep); }, 30_000);
+          console.log(`[admin] ${acc.name} scheduled a reset (${mode})`);
+          return reply('Reset scheduled in 30s. A backup of the current save is kept next to it.');
+        }
+        return reply('admin: give <name> <res> <amt> | xp <name> <amt> | say <text> | reset world|all [confirm] | reset cancel');
       }
     }
     reply('Unknown command. Try /help');
