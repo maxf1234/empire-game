@@ -1,3 +1,4 @@
+import { checkMail } from './mailer';
 import http from 'http';
 import path from 'path';
 import { promises as fs } from 'fs';
@@ -96,4 +97,4 @@ async function shutdown() {
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
-server.listen(PORT, () => console.log(`Empire server running on http://localhost:${PORT}`));
+server.listen(PORT, () => { console.log(`Empire server running on http://localhost:${PORT}`); checkMail(); });

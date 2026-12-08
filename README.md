@@ -19,6 +19,7 @@ Environment variables. For local runs, copy `.env.example` to `.env` and fill it
 | `SAVE_FILE` | `data/world.json` | world save file (saved every 60s and on shutdown) |
 | `ADMIN_PASS` | – | enables the `/admin <pass>` chat command |
 | `SMTP_URL` | – | e.g. `smtps://user:pass@smtp.example.com:465`. Without it, emails (codes) are printed to the server log instead |
+| `RESEND_API_KEY` | – | send email through Resend's HTTPS API instead of SMTP. Use it when your host blocks outgoing SMTP ports; it overrides `SMTP_URL` |
 | `MAIL_FROM` | `Empire <no-reply@localhost>` | sender address for emails |
 | `PUBLIC_URL` | – | your game's URL, linked in emails |
 | `REQUIRE_EMAIL_VERIFY` | `1` if `SMTP_URL` set | require a 6-digit email code before a new account can play |

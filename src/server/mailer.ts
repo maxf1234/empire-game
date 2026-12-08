@@ -9,8 +9,53 @@ const SMTP_URL = process.env.SMTP_URL || '';
 const FROM = process.env.MAIL_FROM || 'Empire <no-reply@localhost>';
 export const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/$/, '');
 
-const transport = SMTP_URL ? nodemailer.createTransport(SMTP_URL) : null;
-export const mailEnabled = !!transport;
+function smtpOptions(url: string) {
+  const u = new URL(url);
+  const secure = u.protocol === 'smtps:';
+  return {
+    host: u.hostname, port: Number(u.port) || (secure ? 465 : 587), secure,
+    auth: u.username ? { user: decodeURIComponent(u.username), pass: decodeURIComponent(u.password) } : undefined,
+  };
+}
+
+/** Resend's HTTPS API — works on hosts that block outgoing SMTP ports (many PaaS free tiers do). */
+const RESEND_API_KEY = process.env.RESEND_API_KEY || '';
+
+// fail fast: an unreachable mail server must not leave a player staring at a spinner for minutes
+const transport = SMTP_URL && !RESEND_API_KEY
+  ? nodemailer.createTransport({ ...smtpOptions(SMTP_URL), connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 15_000 })
+  : null;
+export const mailEnabled = !!transport || !!RESEND_API_KEY;
+
+/** Check the mail setup once at startup so problems show up in the log right away. */
+export function checkMail() {
+  if (RESEND_API_KEY) { console.log('[mail] sending through the Resend API'); return; }
+  if (!transport) { console.log('[mail] no SMTP_URL — dev mode: emails are printed to this log'); return; }
+  transport.verify().then(
+    () => console.log('[mail] SMTP connection OK'),
+    (e: Error & { code?: string }) => {
+      console.error(`[mail] SMTP check FAILED: ${e.message}`);
+      if (e.code === 'EAUTH') console.error('[mail] Login refused: check the username (with %40 for @) and the app password.');
+      else console.error('[mail] Could not reach the mail server. Many hosts block outgoing SMTP — use RESEND_API_KEY instead (see README).');
+    });
+}
+
+async function sendResend(to: string, subject: string, text: string, html: string): Promise<boolean> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 15_000);
+  try {
+    const r = await fetch('https://api.resend.com/emails', {
+      method: 'POST', signal: ctl.signal,
+      headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: FROM, to: [to], subject, text, html }),
+    });
+    if (!r.ok) { console.error('[mail] Resend refused:', r.status, (await r.text()).slice(0, 300)); return false; }
+    return true;
+  } catch (e) {
+    console.error('[mail] Resend send failed:', (e as Error).message);
+    return false;
+  } finally { clearTimeout(timer); }
+}
 
 function esc(s: string) {
   return s.replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]!));
@@ -27,6 +72,7 @@ function layout(title: string, bodyHtml: string): string {
 }
 
 export async function sendMail(to: string, subject: string, text: string, html: string): Promise<boolean> {
+  if (RESEND_API_KEY) return sendResend(to, subject, text, html);
   if (!transport) {
     console.log(`[mail:dev] To: ${to}\n  Subject: ${subject}\n  ${text.replace(/\n/g, '\n  ')}`);
     return true;
