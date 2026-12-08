@@ -7,6 +7,8 @@ import type { GameState, CBuilding } from '../state';
 import { TerrainRenderer, TreeObj } from './terrain';
 import { buildingSprite, buildingDynamic, treeSprite, drawCharacter, drawMonster, drawProjectile, drawCart, drawRam, drawKnightRider, shade, SPRITE_PAD, SPRITE_TOP, hexToRgb } from './sprites';
 import { fx } from './fx';
+import { Atmosphere } from './atmos';
+import { T } from '../../shared/terrain';
 
 export interface Camera { x: number; y: number; zoom: number }
 export interface Ghost { def: BuildingDef; tx: number; ty: number; ok: boolean; msg: string; info: string }
@@ -53,6 +55,7 @@ export class Renderer {
   light: HTMLCanvasElement;
   lctx: CanvasRenderingContext2D;
   cloud: HTMLCanvasElement;
+  atmos = new Atmosphere();
   time = 0;
   night = 0;
   private smokeTimer = 0;
@@ -76,6 +79,7 @@ export class Renderer {
     this.canvas.style.height = this.H + 'px';
     this.light.width = Math.ceil(this.W / 2);
     this.light.height = Math.ceil(this.H / 2);
+    this.atmos.resize(this.W, this.H);
   }
 
   makeCloud(): HTMLCanvasElement {
@@ -101,9 +105,11 @@ export class Renderer {
     const st = this.st, ctx = this.ctx;
     this.time += dt;
     const sTime = st.serverNow();
-    this.night = nightAmount(sTime);
+    const skyDbg = (globalThis as { __sky?: { t?: number } }).__sky;
+    this.night = nightAmount(skyDbg?.t ?? sTime);
     const rt = st.renderTime();
     fx.update(dt);
+    this.atmos.update(sTime, dt);
     st.rebuildOcc();
 
     // camera follows the player with a little lead toward the cursor
@@ -131,6 +137,14 @@ export class Renderer {
     this.drawTownGround(ctx, x0, y0, x1, y1);
     if (v.showTerritory || v.ghost) this.drawTerritories(ctx);
     fx.drawGround(ctx);
+    const day = 1 - this.night;
+    const terr = st.terrain;
+    this.atmos.drawWaterSparkles(ctx, x0, y0, x1, y1, TILE, this.time, day, (tx, ty) => { const k = terr.tile(tx, ty); return k === T.WATER || k === T.DEEP; });
+    this.atmos.drawCloudShadows(ctx, this.cloud, x0, y0, x1, y1, this.time, day);
+    const A = this.atmos;
+    A.beginShadows(this.cam.x, this.cam.y, z);
+    const rain = A.rain;
+    if (rain > 0.05) this.rainSplashes(x0, y0, x1, y1, rain, terr);
 
     // selection ring under building
     const drawables: Drawable[] = [];
@@ -138,11 +152,19 @@ export class Renderer {
     for (const t of trees) {
       const tx = Math.floor(t.x / TILE), ty = Math.floor(t.y / TILE);
       if (occupied.has(st.tkey(tx, ty))) continue;
+      A.castSprite(treeSprite(t.kind), t.x, t.y - 4, -36, -78, t.s, Math.sin(this.time * 1.3 + t.x * 0.05) * 0.02 * (1 + 3 * rain));
       drawables.push({ y: t.y, draw: () => this.drawTree(ctx, t) });
     }
     for (const b of st.buildings.values()) {
       const bx = b.tx * TILE, by = b.ty * TILE;
       if (bx + b.def.w * TILE < x0 - 60 || bx > x1 + 60 || by + b.def.h * TILE < y0 - 20 || by - SPRITE_TOP > y1) continue;
+      if (!(b.flags & BF_CONSTRUCTING) || b.level > 1) {
+        const info = st.infos.get(b.owner);
+        const spr = buildingSprite(b.type, b.def.w, b.def.h, b.level, info?.color || '#888888');
+        // the shadow pivots on a line a little behind the building's front edge
+        const gy = by + b.def.h * TILE * 0.7;
+        A.castSprite(spr, bx, gy, -SPRITE_PAD, -SPRITE_TOP - (gy - by));
+      }
       drawables.push({ y: by + b.def.h * TILE - 1, draw: () => this.drawBuilding(ctx, b, v) });
     }
     this.addTownDecor(drawables, x0, y0, x1, y1);
@@ -152,6 +174,9 @@ export class Renderer {
       const s = m.it.sample(rt);
       const moved = Math.hypot(s.x - m.lastX, s.y - m.lastY);
       m.walk += moved / 45; m.lastX = s.x; m.lastY = s.y; m.x = s.x; m.y = s.y; m.a = s.a;
+      const mr = MONSTERS[m.type].r;
+      A.castFigure(s.x, s.y + mr * 0.5, mr * 0.8, mr * 2.2);
+      if (moved > 0.5) this.dust(s.x, s.y + mr * 0.5, rain);
       drawables.push({ y: s.y, draw: () => {
         drawMonster(ctx, m.type, s.x, s.y, s.a, m.walk, rt - m.swingStart, this.night);
         if (m.hp < 100) this.hpBar(ctx, s.x, s.y - (MONSTERS[m.type].r + 16), 30, m.hp / 100, '#e04040');
@@ -163,6 +188,9 @@ export class Renderer {
       f.walk += moved / 45; f.lastX = s.x; f.lastY = s.y; f.x = s.x; f.y = s.y;
       const info = st.infos.get(f.owner);
       const col = info?.color || '#888';
+      const bigU = f.utype >= 2;
+      A.castFigure(s.x, s.y + 10, bigU ? 14 : 9, bigU ? 40 : 30);
+      if (moved > 0.5) this.dust(s.x, s.y + 10, rain);
       drawables.push({ y: s.y, draw: () => {
         const sw = rt - f.swingStart, mv = moved > 0.05;
         if (f.utype === 4) drawCart(ctx, s.x, s.y, s.a, f.walk, col);
@@ -182,8 +210,15 @@ export class Renderer {
       const moved = Math.hypot(x - p.lastX, y - p.lastY);
       p.walk += moved / 45; p.moving = isMe ? !!v.me?.moving : moved > 0.05; p.lastX = x; p.lastY = y; p.x = x; p.y = y; p.a = a;
       if (p.flags & F_DEAD) continue;
+      if (!(p.flags & F_CLOAK)) A.castFigure(x, y + 10, 10, 34);
+      if (p.moving && moved > 0.5) this.dust(x, y + 12, rain);
       drawables.push({ y, draw: () => this.drawPlayer(ctx, p.id, x, y, a, p.flags, p.weapon, rt - p.swingStart, p.walk, p.moving, p.hp, p.maxHp) });
     }
+    // lay all cast shadows on the ground at once, so overlaps don't double up
+    ctx.save();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    A.compositeShadows(ctx);
+    ctx.restore();
     drawables.sort((a, b) => a.y - b.y);
     for (const d of drawables) d.draw();
 
@@ -219,6 +254,8 @@ export class Renderer {
     this.drawClouds(ctx, x0, y0, x1, y1);
     this.drawLighting(ctx, x0, y0, x1, y1, v, rt);
     this.drawFog(ctx, x0, y0, x1, y1, v);
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    this.atmos.drawSky(ctx, this.time, this.night);
 
     // overlays in world space but above lighting
     ctx.setTransform(z * this.dpr, 0, 0, z * this.dpr, (this.W / 2 - this.cam.x * z + shx) * this.dpr, (this.H / 2 - this.cam.y * z + shy) * this.dpr);
@@ -233,7 +270,7 @@ export class Renderer {
   // ------------------------------------------------------------------ world pieces
   drawTree(ctx: CanvasRenderingContext2D, t: TreeObj) {
     const spr = treeSprite(t.kind);
-    const sway = Math.sin(this.time * 1.3 + t.x * 0.05) * 0.02;
+    const sway = Math.sin(this.time * 1.3 + t.x * 0.05) * 0.02 * (1 + 3 * this.atmos.rain);
     ctx.save();
     ctx.translate(t.x, t.y);
     ctx.transform(t.s, 0, sway, t.s, 0, 0);
@@ -727,6 +764,27 @@ export class Renderer {
     // drifting leaves in daylight
     if (this.night < 0.5 && Math.random() < 0.5) {
       fx.spawn({ x: x0 + Math.random() * (x1 - x0), y: y0 + Math.random() * (y1 - y0), vx: 30 + Math.random() * 20, vy: 10, life: 4, max: 4, size: 1.8, kind: 0, color: Math.random() < 0.5 ? '#7ab040' : '#c0a040', drag: 1 });
+    }
+  }
+
+  /** Little puffs of dust under walking feet (none in the rain or on water). */
+  dust(x: number, y: number, rain: number) {
+    if (rain > 0.3 || Math.random() > 0.12) return;
+    const k = this.st.terrain.tile(Math.floor(x / TILE), Math.floor(y / TILE));
+    if (k === T.WATER || k === T.DEEP) return;
+    const col = k === T.SAND ? 'rgba(220,200,150,0.5)' : k === T.SNOW ? 'rgba(240,245,255,0.6)' : k === T.ROAD ? 'rgba(170,150,120,0.5)' : 'rgba(150,130,90,0.4)';
+    fx.spawn({ x: x + (Math.random() - 0.5) * 8, y, vx: (Math.random() - 0.5) * 16, vy: -6, life: 0.6, max: 0.6, size: 2.5, grow: 7, kind: 2, color: col });
+  }
+
+  /** Raindrops landing: rings on water, tiny splashes on land. */
+  rainSplashes(x0: number, y0: number, x1: number, y1: number, rain: number, terr: { tile(x: number, y: number): number }) {
+    const n = Math.round(rain * (x1 - x0) * (y1 - y0) / 90000);
+    for (let i = 0; i < n; i++) {
+      if (Math.random() > 0.5) continue;
+      const x = x0 + Math.random() * (x1 - x0), y = y0 + Math.random() * (y1 - y0);
+      const k = terr.tile(Math.floor(x / TILE), Math.floor(y / TILE));
+      if (k === T.WATER || k === T.DEEP) fx.ring(x, y, 1, 7, 0.5, 'rgba(210,225,255,0.55)', 1);
+      else fx.spawn({ x, y, vx: (Math.random() - 0.5) * 30, vy: -20, life: 0.18, max: 0.18, size: 1.2, kind: 0, color: 'rgba(210,225,255,0.7)' });
     }
   }
 
