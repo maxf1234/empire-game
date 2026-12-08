@@ -66,6 +66,7 @@ export class UI {
     $('panel-close').onclick = () => this.close();
     $('minimap').onclick = () => this.toggleBigMap();
     $('bigmap').onclick = () => this.toggleBigMap();
+    $('chat-open').onclick = () => this.openChat();
     $('chat-ch').onclick = () => { this.chatCh = this.chatCh === 'all' ? 'clan' : 'all'; this.updateChatCh(); };
     const ci = $<HTMLInputElement>('chatin');
     ci.addEventListener('keydown', e => {

@@ -262,3 +262,7 @@ input.code { font-size: 28px; letter-spacing: 12px; text-align: center; width: 2
 .armyn input { width: 62px; padding: 4px 6px; font-size: 13px; }
 .ordgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-bottom: 6px; }
 .ordgrid button { font-size: 12px; padding: 6px 4px; }
+#chat-open { margin-top: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; color: #f3e8d0; padding: 5px 10px; font-size: 13px; cursor: pointer; }
+#chat-open:hover { border-color: var(--gold); }
+#chat-open span { font-size: 10px; color: #a8916a; margin-left: 4px; }
+#chat.open #chat-open { display: none; }
