@@ -3,3 +3,6 @@ dist/
 data/
 public/client.js
 public/client.js.map
+
+# secrets
+.env

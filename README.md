@@ -10,7 +10,7 @@ npm run build
 npm start            # http://localhost:3000
 ```
 
-Environment variables:
+Environment variables. For local runs, copy `.env.example` to `.env` and fill it in; `npm start` reads it, and `.env` is git-ignored. On a host, set them in its dashboard instead.
 
 | var | default | meaning |
 |---|---|---|
