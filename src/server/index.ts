@@ -9,7 +9,7 @@ import { Net } from './net';
 import { step } from './game';
 import { load, save } from './persistence';
 import { ensureBots } from './bots';
-import { economyTick, rankingTick } from './economy';
+import { economyTick, rankingTick, offlineCatchup } from './economy';
 
 const PORT = Number(process.env.PORT) || 3000;
 const SAVE_FILE = process.env.SAVE_FILE || path.join(process.cwd(), 'data', 'world.json');
@@ -32,6 +32,10 @@ let w = world;
 ensureBots(w, BOTS);
 economyTick(w);
 rankingTick(w);
+if (w.savedAt) {
+  const caught = offlineCatchup(w, (Date.now() - w.savedAt) / 1000);
+  if (caught) console.log(`Server was asleep ${Math.round(caught / 60)} min: empires collected their offline production`);
+}
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://x');

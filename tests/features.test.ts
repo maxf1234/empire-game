@@ -3,7 +3,7 @@ import assert from 'node:assert';
 import { World } from '../src/server/world';
 import { validatePlacement, placeBuilding } from '../src/server/buildings';
 import { forgeWeapon, buy } from '../src/server/shop';
-import { economyTick } from '../src/server/economy';
+import { economyTick, offlineCatchup } from '../src/server/economy';
 import { Auth, hashPass, checkPass, validEmail, passError } from '../src/server/auth';
 import { BUILDING_BY_ID, outpostRadius, keepRadius, WEAPON_BY_ID } from '../src/shared/defs';
 import { TILE } from '../src/shared/constants';
@@ -161,4 +161,16 @@ test('the keep trickles in resources the empire does not produce', () => {
   const before = acc.res.crystal;
   economyTick(w);
   assert.ok(acc.res.crystal > before);
+});
+
+test('a sleeping server pays out offline production on wake-up, capped by storage', () => {
+  const { w, acc } = setup();
+  for (const k of Object.keys(acc.res) as (keyof typeof acc.res)[]) acc.res[k] = 0;
+  economyTick(w);
+  const before = acc.res.crystal;
+  assert.strictEqual(offlineCatchup(w, 30), 0, 'short gaps are ignored');
+  assert.strictEqual(offlineCatchup(w, 3600), 3600);
+  assert.ok(acc.res.crystal > before, 'crystal accumulated while asleep');
+  offlineCatchup(w, 1e9);
+  for (const k of Object.keys(acc.res) as (keyof typeof acc.res)[]) assert.ok(acc.res[k] <= acc.rt.caps[k] + 1e-6, `${k} stays within storage`);
 });

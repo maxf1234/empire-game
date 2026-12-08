@@ -23,6 +23,26 @@ export function wealthDamping(nw: number): number {
   return 1 / Math.sqrt(1 + nw / 60000);
 }
 
+/**
+ * While the server was asleep (no players online) the world was paused. On wake-up, every empire
+ * receives what it would have produced in that time — up to 12 hours, and never beyond its storage.
+ * Call after one economyTick so incomes and storage caps are known.
+ */
+export function offlineCatchup(w: World, secs: number): number {
+  secs = Math.min(Math.max(0, secs), 12 * 3600);
+  if (secs < 60) return 0;
+  for (const acc of w.accounts.values()) {
+    const rt = acc.rt;
+    for (const k of RES) {
+      const inc = rt.income[k] || 0;
+      if (!inc) continue;
+      const cap = Math.max(acc.res[k], rt.caps[k] ?? Infinity);
+      acc.res[k] = Math.max(0, Math.min(cap, acc.res[k] + inc * secs));
+    }
+  }
+  return secs;
+}
+
 export function economyTick(w: World) {
   const t = w.time;
   const unitPop = new Map<number, number>(), unitFood = new Map<number, number>();

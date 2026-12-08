@@ -30,6 +30,14 @@ Environment variables. For local runs, copy `.env.example` to `.env` and fill it
 
 Other scripts: `npm run typecheck` and `npm test`. The test is a headless 8-minute world simulation with bots, plus a save/load round-trip.
 
+## Sleeping when nobody plays
+
+On Railway, enable **Settings → Serverless** (App Sleeping) to let the server sleep after about 10 minutes with no one connected. The next visitor wakes it; loading takes a few seconds longer that time.
+
+The world is paused while the server sleeps. On wake-up, every empire receives what it would have produced meanwhile, capped at 12 hours and at its storage.
+
+An open game tab, even one sitting on the login screen, keeps the server awake.
+
 ## Admin commands
 
 Set `ADMIN_PASS`, then type these in the in-game chat. The game handles them as commands and doesn't post them to chat.

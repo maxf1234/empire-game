@@ -25,7 +25,7 @@ export function serialize(w: World): string {
   const pacts = [...w.pacts.values()];
   const clans = [...w.clans.values()];
   return JSON.stringify({
-    v: SAVE_VERSION, seed: w.seed, time: w.time, nextId: w.nextId, R: w.R, revoltReadyAt: w.revoltReadyAt,
+    v: SAVE_VERSION, savedAt: Date.now(), seed: w.seed, time: w.time, nextId: w.nextId, R: w.R, revoltReadyAt: w.revoltReadyAt,
     accounts, buildings, clans, units, pacts,
   });
 }
@@ -37,6 +37,7 @@ export function load(file: string): World | null {
   w.time = data.time || 0;
   w.nextId = data.nextId || 1;
   w.revoltReadyAt = data.revoltReadyAt || 0;
+  w.savedAt = Number(data.savedAt) || 0;
   for (const raw of data.accounts as Account[]) {
     const res = emptyRes();
     for (const k of RES) res[k] = Number(raw.res?.[k]) || 0;

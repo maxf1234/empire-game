@@ -50,6 +50,7 @@ export class World {
   crownId = 0;
   revolt: { target: number; until: number } | null = null;
   revoltReadyAt = 0;
+  savedAt = 0;   // wall-clock time of the save this world was loaded from (for offline catch-up)
   meteors: { x: number; y: number; at: number; src: Source; dmg: number }[] = [];
   keeps = new Set<Building>();
   claims = new Set<Building>();   // keeps + outposts: everything that claims territory
