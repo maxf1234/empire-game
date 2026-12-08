@@ -109,9 +109,9 @@ The button then appears on the sign-in and sign-up screens. The server verifies 
   * Each region boosts one kind of production.
   * Crystal exists *only* in the rare Crystal Wastes.
 * **Keep trickle:** the Keep slowly gathers any resource your empire doesn't produce at all, so nobody is locked out of crystal or iron. The rate scales with Keep level. Wood, stone and food come at about 0.15/s, iron at 0.06/s and crystal at 0.02/s, before `ECONOMY_SPEED`.
-* **Caravans:** producers more than 7 tiles from a depot (the Keep or a Warehouse) stockpile their goods 📦 and send them home by cart. Anyone who destroys a cart takes its cargo.
+* **Caravans:** buildings on your Keep's own land deliver directly. Goods produced on an outpost's land are gathered at that outpost 📦 and sent to the Keep by cart. Anyone who destroys a cart takes its cargo, so escort them.
 * **Build times** are measured in minutes and grow with level.
-* **Growing:** upgrade any building (right-click it, or hover it and press **U**). **Outposts** 🚩 claim new land around themselves. Chain them outward from your border; each Keep level allows one more.
+* **Growing:** upgrade any building (right-click it, or hover it and press **U**). **Outposts** 🚩 can be planted anywhere on the map that isn't someone else's land, and claim new land around themselves. Each Keep level allows one more.
 
 ### Combat and progression
 

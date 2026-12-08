@@ -545,7 +545,6 @@ export class Net {
         if (o && b.def.power < 0 && o.rt.eff < 0.99) fl |= BF_UNPOWERED;
         if (o && o.rt.blackoutUntil > t) fl |= BF_BLACKOUT;
         if (b.collapseAt) fl |= BF_COLLAPSING;
-        if (b.type === 'outpost' && b.connected === false) fl |= BF_CUTOFF;
         if (b.stock && b.owner === acc.id) fl |= BF_STOCK;
         if (o && b.def.workers && o.rt.staff < 0.7) fl |= BF_UNSTAFFED;
         const prog = b.buildEnd ? Math.round(100 * (1 - (b.buildEnd - t) / (b.level === 1 ? b.def.buildTime : upgradeTime(b.def, b.level)))) : 100;

@@ -237,27 +237,32 @@ export function armyGroups(w: World, acc: Account): (number | string)[][] {
 }
 
 // ------------------------------------------------------------------ caravans
-export function depotsOf(w: World, acc: Account): Building[] {
-  const out: Building[] = [];
-  for (const id of acc.rt.bids) { const b = w.buildings.get(id); if (b && b.def.depot && !b.collapseAt && (!b.buildEnd || b.level > 1)) out.push(b); }
-  return out;
-}
-export function nearestDepot(w: World, depots: Building[], x: number, y: number): [Building | null, number] {
+/**
+ * Caravans run only between outposts and the Keep. Buildings on the Keep's own land deliver
+ * directly; buildings on an outpost's land hand their goods to that outpost, which ships them home.
+ * Returns the outpost that collects for `b`, or null when it delivers directly.
+ */
+export function outpostHub(w: World, acc: Account, b: Building): Building | null {
+  const keep = acc.rt.keep;
+  if (!keep || b.type === 'outpost' || b.type === 'keep') return null;
+  const cx = b.tx + b.def.w / 2, cy = b.ty + b.def.h / 2;
+  const [kx, ky, kr] = w.claimOf(keep);
+  if (Math.hypot(cx - kx, cy - ky) <= kr) return null;
   let best: Building | null = null, bd = Infinity;
-  for (const d of depots) { const [cx, cy] = w.bcenter(d); const dd = Math.hypot(cx - x, cy - y); if (dd < bd) { bd = dd; best = d; } }
-  return [best, bd / TILE];
-}
-export function isRemote(w: World, depots: Building[], b: Building): boolean {
-  if (b.def.depot) return false;
-  const [cx, cy] = w.bcenter(b);
-  return nearestDepot(w, depots, cx, cy)[1] > DEPOT_RANGE;
+  for (const c of w.claims) {
+    if (c.owner !== acc.id || c.type !== 'outpost' || c.collapseAt) continue;
+    const [ox, oy, or] = w.claimOf(c);
+    const d = Math.hypot(cx - ox, cy - oy);
+    if (d <= or && d < bd) { bd = d; best = c; }
+  }
+  return best;
 }
 
-const CART_LOAD = 45;     // ship once this much value is waiting
-const STOCK_MAX = 400;    // remote buildings stop producing when this much value piles up
+const CART_LOAD = 60;     // ship once this much value is waiting at an outpost
+const STOCK_MAX = 800;    // an outpost's land stops producing when this much value piles up
 
-/** Add remote production to a building's stock, shipping a cart when enough has piled up. */
-export function stockGoods(w: World, acc: Account, b: Building, goods: Res, depots: Building[]) {
+/** Gather an outpost's production in its stock, sending a cart to the Keep when enough has piled up. */
+export function stockGoods(w: World, acc: Account, b: Building, goods: Res) {
   if (!b.stock) { b.stock = emptyRes(); b.stockSince = w.time; }
   if (costValue(b.stock) >= STOCK_MAX) return;
   for (const k of RES) b.stock[k] += goods[k];
@@ -267,8 +272,8 @@ export function stockGoods(w: World, acc: Account, b: Building, goods: Res, depo
     for (const f of w.footmen.values()) if (f.owner === acc.id && f.utype === UNIT_CART) carts++;
     if (carts >= 14) return;
     const [cx, cy] = w.bcenter(b);
-    const [dep] = nearestDepot(w, depots, cx, cy);
-    if (!dep) return;
+    const dep = acc.rt.keep;
+    if (!dep || b.buildEnd) return;
     const m = mods(acc);
     const u = UNITS[UNIT_CART];
     const f: Footman = {
@@ -286,8 +291,8 @@ function updateCart(w: World, f: Footman) {
   if (!acc) { w.footmen.delete(f.id); return; }
   let dep = f.dest ? w.buildings.get(f.dest) : undefined;
   if (!dep || dep.owner !== f.owner || dep.collapseAt) {
-    [dep] = nearestDepot(w, depotsOf(w, acc), f.x, f.y) as [Building | undefined, number];
-    if (!dep) { w.footmen.delete(f.id); return; }   // nowhere to go: the goods are lost
+    dep = acc.rt.keep || undefined;
+    if (!dep) { w.footmen.delete(f.id); return; }   // no Keep to go home to: the goods are lost
     f.dest = dep.id;
   }
   const [cx, cy] = w.bcenter(dep);

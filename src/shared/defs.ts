@@ -67,13 +67,13 @@ export const BUILDINGS: BuildingDef[] = [
     w: 3, h: 3, cost: {}, hp: 2600, power: 6, prod: { gold: 2 }, unlock: 1, max: 1, buildTime: 30,
     storage: { gold: 1500, wood: 600, stone: 600, food: 600, iron: 300, crystal: 150 },
     turret: { range: 290, dmg: 11, rate: 1.0, proj: 'arrow' } },
-  { id: 'outpost', name: 'Outpost', cat: 'core', desc: 'Plants your banner on new land: claims territory around it (radius 6, +2 per level) and shoots at intruders. Build it near your border and chain outposts to expand. If it falls, its land is lost.',
+  { id: 'outpost', name: 'Outpost', cat: 'core', desc: 'Plants your banner anywhere on the map: claims land around it (radius 6, +2 per level) and shoots at intruders. Goods produced on its land are gathered here and sent home to your Keep by caravan. If it falls, its land is lost.',
     w: 2, h: 2, cost: { gold: 250, wood: 100, stone: 100 }, hp: 750, power: -1, unlock: 1, buildTime: 90,
     turret: { range: 260, dmg: 8, rate: 1.1, proj: 'arrow' } },
   { id: 'house', name: 'Houses', cat: 'economy', desc: 'Homes for your people: +6 population (+50% per level). Every building needs workers and every soldier needs a bed.',
     w: 2, h: 2, cost: { gold: 20, wood: 50 }, hp: 260, power: 0, unlock: 1, buildTime: 35, housing: 6 },
-  { id: 'warehouse', name: 'Warehouse', cat: 'economy', desc: 'A caravan depot. Producers within 7 tiles of a depot (Keep or Warehouse) deliver instantly; farther ones must send carts, which can be raided. Adds storage.',
-    w: 2, h: 2, cost: { gold: 120, wood: 120, stone: 40 }, hp: 650, power: 0, unlock: 1, buildTime: 60, depot: true,
+  { id: 'warehouse', name: 'Warehouse', cat: 'economy', desc: 'Stores goods: raises how much of every resource your empire can hold.',
+    w: 2, h: 2, cost: { gold: 120, wood: 120, stone: 40 }, hp: 650, power: 0, unlock: 1, buildTime: 60,
     storage: { gold: 500, wood: 400, stone: 400, food: 400, iron: 150, crystal: 60 } },
   { id: 'farm', name: 'Farm', cat: 'economy', desc: 'Grows food on open grassland. Food feeds soldiers and can be sold.',
     w: 2, h: 2, cost: { gold: 30, wood: 20 }, hp: 260, power: 0, prod: { food: 0.9 }, rule: 'farm', unlock: 1, buildTime: 40 },
@@ -132,7 +132,7 @@ for (const b of BUILDINGS) {
   if (WORKERS[b.id]) b.workers = WORKERS[b.id];
   if (b.id === 'keep') { b.housing = 12; b.depot = true; }
 }
-/** Producers within this many tiles of a depot deliver directly; others send caravans. */
+/** Unused since caravans became outpost-to-Keep only; kept for old saves and tools. */
 export const DEPOT_RANGE = 7;
 export const BUILDING_BY_ID: Record<string, BuildingDef> = Object.fromEntries(BUILDINGS.map(b => [b.id, b]));
 export const BUILDING_INDEX: Record<string, number> = Object.fromEntries(BUILDINGS.map((b, i) => [b.id, i]));
@@ -301,7 +301,7 @@ export const UNITS: UnitDef[] = [
   { id: 'archer', name: 'Archer', icon: '🏹', hp: 80, dmg: 10, rate: 1.2, speed: 150, range: 330, ranged: true, bld: 0.5, cost: { gold: 60, wood: 50, food: 30 }, food: 0.08, pop: 1, train: 25, barracks: 1, desc: 'Shoots from range. Fragile up close.' },
   { id: 'knight', name: 'Knight', icon: '🐴', hp: 300, dmg: 22, rate: 1.0, speed: 200, range: 38, bld: 1, cost: { gold: 160, iron: 50, food: 60 }, food: 0.15, pop: 2, train: 45, barracks: 2, desc: 'Fast, armored cavalry.' },
   { id: 'ram', name: 'Battering Ram', icon: '🪵', hp: 450, dmg: 70, rate: 2.2, speed: 75, range: 30, siege: true, bld: 4, cost: { gold: 180, wood: 200, iron: 30 }, food: 0, pop: 2, train: 60, barracks: 3, desc: 'Only attacks buildings, but smashes them.' },
-  { id: 'cart', name: 'Caravan', icon: '🛒', hp: 140, dmg: 0, rate: 1, speed: 85, range: 0, bld: 0, cost: {}, food: 0, pop: 0, train: 0, barracks: 99, desc: 'Carries goods to a depot.' },
+  { id: 'cart', name: 'Caravan', icon: '🛒', hp: 140, dmg: 0, rate: 1, speed: 85, range: 0, bld: 0, cost: {}, food: 0, pop: 0, train: 0, barracks: 99, desc: 'Carries goods from an outpost to the Keep.' },
 ];
 export const UNIT_CART = 4;
 /** Peddlers' trickle: the Keep slowly gathers any resource your empire doesn't produce itself (per second, before ECONOMY_SPEED). */

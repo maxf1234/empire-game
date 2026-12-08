@@ -5,7 +5,7 @@ import {
   RES, emptyRes, buildingValue, levelMult, netWorthValue, CLASS_BY_ID, Res, UNITS, UNIT_CART, keepTrickle,
 } from '../shared/defs';
 import { REGION_TYPES, regionTypeAt } from '../shared/terrain';
-import { mods, depotsOf, isRemote, stockGoods } from './army';
+import { mods, outpostHub, stockGoods } from './army';
 import type { World } from './world';
 import type { Account } from './types';
 
@@ -58,7 +58,6 @@ export function economyTick(w: World) {
     const caps = { ...BASE_CAPS };
     const income = emptyRes();
     let prodPow = 0, cons = 0, smith = 0, nBld = 0, bldValue = 0, housing = 0, workers = 0;
-    w.updateConnectivity(acc);
 
     for (const id of rt.bids) {
       const b = w.buildings.get(id);
@@ -91,7 +90,6 @@ export function economyTick(w: World) {
 
     let mult = (1 + CLASS_BY_ID[acc.cls].income) * wealthDamping(rt.nw) * ECONOMY_SPEED * m.all;
     if (w.revolt && w.revolt.target === acc.id) mult *= 0.75;
-    const depots = depotsOf(w, acc);
     const direct = emptyRes();
     for (const id of rt.bids) {
       const b = w.buildings.get(id);
@@ -110,7 +108,8 @@ export function economyTick(w: World) {
         out[k] = v;
         income[k] += v;
       }
-      if (isRemote(w, depots, b)) stockGoods(w, acc, b, out, depots);
+      const hub = outpostHub(w, acc, b);
+      if (hub) stockGoods(w, acc, hub, out);
       else for (const k of RES) direct[k] += out[k];
     }
     // the Keep's peddlers slowly bring in whatever the empire can't make itself (e.g. crystal far from the Crystal Wastes)

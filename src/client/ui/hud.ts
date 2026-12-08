@@ -628,9 +628,8 @@ export class UI {
     if (b.type === 'barracks') stats.push(`🪖 +${4} army cap per level`);
     if (b.def.housing) stats.push(`👥 houses ${Math.round(b.def.housing * (1 + 0.5 * (b.level - 1)))}`);
     if (b.def.workers) stats.push(`👷 employs ${b.def.workers}`);
-    if (b.def.depot) stats.push(`🏬 depot: buildings within ${DEPOT_RANGE} tiles deliver directly`);
-    if (mine && (b.flags & BF_STOCK)) stats.push('📦 far from a depot — goods wait here for a caravan');
-    if (b.flags & BF_CUTOFF) stats.push('⛓️‍💥 CUT OFF from the Keep — claim shrunk, towers weakened');
+    if (b.type === 'outpost') stats.push('🛒 gathers everything produced on its land and sends it to your Keep by caravan');
+    if (mine && (b.flags & BF_STOCK)) stats.push('📦 goods are waiting here for the next caravan');
     if (b.flags & BF_UNSTAFFED) stats.push('👥 understaffed');
     if (stats.length) h += `<div class="stats">${stats.join(' · ')}</div>`;
     if (mine && b.type === 'blacksmith') h += `<button id="bforge">⚒️ Open the Forge</button>`;
@@ -925,9 +924,7 @@ export class UI {
           if (st.friendly(owner, st.myId)) mineOk = true; else hostile = true;
         }
         if (hostile) return fail('Enemy territory');
-        if (!mineOk) return fail('Outside your territory');
-        if (def.id === 'outpost' && !st.mini.keeps.some(([kx, ky, r, owner]) => owner === st.myId && Math.hypot(X + 0.5 - kx / TILE, Y + 0.5 - ky / TILE) <= r))
-          return fail('Outposts must be on your own land');
+        if (!mineOk && def.id !== 'outpost') return fail('Outside your territory — plant an Outpost to claim land here');
       }
     }
     if (def.id === 'keep' && st.mini) {
@@ -941,7 +938,7 @@ export class UI {
         if (!st.friendly(owner, st.myId) && Math.hypot(cx - kx / TILE, cy - ky / TILE) < (outpostRadius(1) + r) * 0.85) return fail('Too close to another domain');
     }
     let info = '';
-    if (def.id === 'outpost') info = `🚩 claims ${outpostRadius(1)} tiles around it`;
+    if (def.id === 'outpost') info = `🚩 claims ${outpostRadius(1)} tiles around it · its goods go home by 🛒 caravan`;
     else if (def.rule && def.rule !== 'farm') {
       const y = this.yieldFor(def, tx, ty);
       if (def.ruleMin && y < def.ruleMin) return fail(`Needs ${def.ruleMin}+ ${def.rule} nearby (found ${y})`);
@@ -956,9 +953,9 @@ export class UI {
       const rt = REGION_TYPES[regionAt(tx, ty, st.seed).type];
       const bonus = RES.filter(k => def.prod![k] && rt.prod[k]);
       if (bonus.length) info += ` · ${rt.icon} region +${Math.round((rt.prod[bonus[0]]! - 1) * 100)}%`;
-      const depots = [...st.buildings.values()].filter(b => b.owner === st.myId && b.def.depot);
+      const k = me.keep;
       const cx = tx + def.w / 2, cy = ty + def.h / 2;
-      if (depots.length && !depots.some(b => Math.hypot(b.tx + b.def.w / 2 - cx, b.ty + b.def.h / 2 - cy) <= DEPOT_RANGE)) info += ' · 🛒 remote: ships by caravan';
+      if (k && Math.hypot(k.tx + 1.5 - cx, k.ty + 1.5 - cy) > keepRadius(k.level)) info += ' · 🛒 outpost land: goods go home by caravan';
     }
     if (!canAfford(me.res as Res, def.cost, 1 - CLASS_BY_ID[me.cls].buildCost)) return { ok: false, msg: 'Not enough resources', info };
     return { ok: true, msg: '', info };
@@ -1022,7 +1019,7 @@ function helpHtml(): string {
   <p>You earn a steady trickle of gold while in the realm. Found a <b>Keep</b> outside the Royal Town — it claims land around it. Inside your territory, build an economy: farms, lumber mills near forests, quarries near hills, mines on ore veins. Most buildings need <b>⚡ power</b> from windmills, watermills or mana shrines — knock out an enemy's power and their whole empire slows down.</p>
   <h3>Growing your Domain</h3>
   <p><b>Upgrade</b> any building (right-click it, or hover and press <b>U</b>) for +50% output and +35% health. Buildings can't exceed your Keep's level, so upgrade the Keep first: it widens your territory, unlocks buildings and allows more outposts.</p>
-  <p><b>Outposts</b> 🚩 push your borders outward: build one near the edge of your land and it claims a new circle around itself. Chain them toward gold veins, crystal or rivers. Each Keep level allows one more outpost, and if an outpost falls, its land goes with it.</p>
+  <p><b>Outposts</b> 🚩 claim a circle of new land anywhere you like — next to gold veins, crystal or rivers far from home. Each Keep level allows one more outpost, and if an outpost falls, its land goes with it.</p>
   <h3>The Forge</h3>
   <p>Build a <b>Blacksmith</b> and press <b>G</b>. Forge weapons the shop doesn't sell (Crossbow, Fire Staff, Warhammer, the life-stealing <b>Runeblade</b>, the chain-lightning <b>Stormbow</b>) and temper any weapon from +1 up to <b>+5 Legendary</b> (+10% damage per level). Higher tiers need a higher-level Blacksmith.</p>
   <p>Everything you own sits in a persistent world that runs 24/7, even while you're offline. Defend it with towers, walls, footmen and allies.</p>
@@ -1030,7 +1027,7 @@ function helpHtml(): string {
   <p>Your <b>Keep</b> slowly gathers every resource your empire doesn't make itself (more at higher Keep levels) — even crystal far from the Crystal Wastes. For more, buy it with gold at the <b>Market (V)</b>, raid enemy caravans, trade with clanmates, or push outposts toward the right region.</p>
   <h3>People, Regions &amp; Caravans</h3>
   <p>Every building needs <b>👷 workers</b> and every soldier a bed: build <b>Houses</b> or production falls. The map is split into <b>regions</b> — Fertile Vales, Old Forests, Stonelands, Iron Hills, Golden Reaches and the rare <b>Crystal Wastes</b>, the only place crystal exists. Your current region shows under the minimap.</p>
-  <p>Buildings more than ${DEPOT_RANGE} tiles from your Keep or a <b>Warehouse</b> can't deliver directly: their goods pile up 📦 and leave by <b>🛒 caravan</b>. Caravans can be ambushed — whoever destroys one steals its cargo. Build Warehouses near remote fields, and guard your roads.</p>
+  <p><b>Outposts</b> 🚩 can be planted anywhere on the map that isn't someone else's land. Everything produced on an outpost's land is gathered at the outpost 📦 and sent to your Keep by <b>🛒 caravan</b>. Caravans can be ambushed — whoever destroys one steals its cargo — so escort them (Army panel, <b>O</b>). Buildings on your Keep's own land deliver directly.</p>
   <h3>Armies, Doctrines &amp; Diplomacy</h3>
   <p>Train Spearmen, Archers, Knights and Rams at the Barracks (right-click it). <b>N</b> makes them follow you, <b>J</b> sends them marching to your cursor where they attack anything hostile, <b>P</b> sends them home. Press <b>O</b> for the Army panel: pick a squad and how many of each type, then order them to <b>hold</b> a spot, <b>escort caravans</b>, <b>scout</b> (they never fight and report enemy Keeps), <b>wander</b> an area or <b>spread out</b> as a picket line. Stances: <b>aggressive</b> (attack anyone close), <b>defensive</b> (only those who attacked you) or <b>passive</b>. Each Keep level unlocks a tier of <b>doctrines (K)</b>: Trade, War or Arcane — you can only pick one. <b>Peace pacts (L)</b> make allies of rival lords, but either side may break them with 2 minutes' warning.</p>
   <p>You only see what your lord, soldiers, buildings and allies can see — the rest is <b>fog of war</b>.</p>

@@ -60,8 +60,9 @@ export function validatePlacement(w: World, acc: Account, def: BuildingDef | und
         if (t !== T.GRASS && t !== T.PLAINS) return 'Farms need grassland or plains';
       }
       if (def.id !== 'keep') {
-        if (!w.inTerritoryOf(X, Y, acc.id) && !(def.id !== 'outpost' && acc.clan && w.inFriendlyTerritory(X, Y, acc)))
-          return def.id === 'outpost' ? 'Outposts must stand inside your own territory (build near the border to push it outward)' : 'Must be inside your territory';
+        // outposts may be planted anywhere that isn't someone else's land
+        if (def.id !== 'outpost' && !w.inTerritoryOf(X, Y, acc.id) && !(acc.clan && w.inFriendlyTerritory(X, Y, acc)))
+          return 'Must be inside your territory (or plant an Outpost to claim new land)';
         if (w.inHostileTerritory(X, Y, acc.id)) return 'That land belongs to someone else';
       }
     }
@@ -265,7 +266,7 @@ function fireTurret(w: World, b: Building, owner: Account) {
   const [cx, cy0] = w.bcenter(b);
   const cy = cy0 - b.def.h * TILE * 0.35;
   const src: Source = { kind: 'b', acc: b.owner, id: b.id };
-  const dmg = td.dmg * levelMult(b.level) * (1 + CLASS_BY_ID[owner.cls].turret) * mods(owner).turret * (b.type === 'outpost' && b.connected === false ? 0.5 : 1);
+  const dmg = td.dmg * levelMult(b.level) * (1 + CLASS_BY_ID[owner.cls].turret) * mods(owner).turret;
   const range = td.range * (1 + 0.04 * (b.level - 1));
   if (td.siege) {
     let best: Building | null = null, bestD = range;

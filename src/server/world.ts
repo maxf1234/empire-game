@@ -311,7 +311,7 @@ export class World {
 
   /** Centre (in tiles) and radius of a territory claim. */
   claimOf(b: Building): [number, number, number] {
-    const r = b.type === 'outpost' && b.connected === false ? 1.5 : claimRadius(b.type, b.level);
+    const r = claimRadius(b.type, b.level);
     return [b.tx + b.def.w / 2, b.ty + b.def.h / 2, r];
   }
 

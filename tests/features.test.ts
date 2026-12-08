@@ -57,8 +57,10 @@ test('outposts extend territory beyond the keep', () => {
   assert.strictEqual(orr, outpostRadius(1));
   assert.ok(Math.hypot(ox - kx, oy - ky) + orr > R + 2, 'outpost reaches beyond the keep radius');
   // outposts may not be placed outside own territory
-  const far = validatePlacement(w, acc, BUILDING_BY_ID.outpost, Math.round(kx + 60), Math.round(ky));
-  assert.ok(far, 'outpost outside territory is rejected');
+  // outposts can be planted far outside your land; other buildings can't
+  const far = site(w, acc, 'outpost', kx, ky, 45, 90);
+  assert.ok(far, 'outpost far outside territory is allowed');
+  assert.ok(validatePlacement(w, acc, BUILDING_BY_ID.farm, far![0], far![1]), 'a farm out there is not');
   // cap: keep level 1 allows 2
   placeBuilding(w, acc, 'outpost', ...(site(w, acc, 'outpost', kx, ky, 2, R - 1) || [0, 0]) as [number, number]);
   rich(acc);
@@ -173,4 +175,42 @@ test('a sleeping server pays out offline production on wake-up, capped by storag
   assert.ok(acc.res.crystal > before, 'crystal accumulated while asleep');
   offlineCatchup(w, 1e9);
   for (const k of Object.keys(acc.res) as (keyof typeof acc.res)[]) assert.ok(acc.res[k] <= acc.rt.caps[k] + 1e-6, `${k} stays within storage`);
+});
+
+test('caravans run only from outposts to the keep', async () => {
+  const { updateUnits, outpostHub } = await import('../src/server/army');
+  const { UNIT_CART } = await import('../src/shared/defs');
+  const { w, acc, keep } = setup();
+  const [kx, ky] = [keep.tx + 1.5, keep.ty + 1.5];
+  // a farm on the keep's land delivers directly
+  const home = site(w, acc, 'farm', kx, ky, 3, 8)!;
+  assert.strictEqual(placeBuilding(w, acc, 'farm', home[0], home[1]), null);
+  const fHome = [...w.buildings.values()].find(b => b.type === 'farm')!;
+  assert.strictEqual(outpostHub(w, acc, fHome), null);
+  // a distant outpost with a farm on its land
+  const os = site(w, acc, 'outpost', kx, ky, 30, 70)!;
+  assert.strictEqual(placeBuilding(w, acc, 'outpost', os[0], os[1]), null);
+  const op = [...w.buildings.values()].find(b => b.type === 'outpost')!;
+  rich(acc);
+  const fs = site(w, acc, 'farm', os[0] + 1, os[1] + 1, 2, 5)!;
+  assert.ok(fs, 'farm site on outpost land');
+  assert.strictEqual(placeBuilding(w, acc, 'farm', fs[0], fs[1]), null);
+  for (const b of w.buildings.values()) { b.buildEnd = 0; b.hp = b.maxHp; }
+  const fFar = [...w.buildings.values()].find(b => b.type === 'farm' && b !== fHome)!;
+  assert.strictEqual(outpostHub(w, acc, fFar), op, 'the outpost collects for the farm on its land');
+  // produce until the outpost ships a cart, then drive it home
+  let cart;
+  for (let i = 0; i < 2000 && !cart; i++) {
+    w.time += 1; economyTick(w);
+    cart = [...w.footmen.values()].find(f => f.utype === UNIT_CART);
+  }
+  assert.ok(cart, 'a caravan left the outpost');
+  const [ocx, ocy] = w.bcenter(op);
+  assert.ok(Math.hypot(cart!.x - ocx, cart!.y - ocy) < 80, 'it starts at the outpost');
+  assert.strictEqual(cart!.dest, keep.id, 'and heads for the keep');
+  acc.res.food = 0;
+  const food0 = acc.res.food;
+  for (let i = 0; i < 40000 && w.footmen.has(cart!.id); i++) { w.time += 0.05; updateUnits(w); }
+  assert.ok(!w.footmen.has(cart!.id), 'the caravan arrived');
+  assert.ok(acc.res.food > food0, 'and delivered its goods');
 });
