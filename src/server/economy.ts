@@ -11,6 +11,8 @@ import type { Account } from './types';
 
 /** Global pace of the economy (production and upkeep). 1 = fast; default 0.5 for a slower, more strategic pace. */
 export const ECONOMY_SPEED = Math.max(0.05, Math.min(10, Number(process.env.ECONOMY_SPEED) || 0.5));
+// AI lords fight as well as ever but grow slower: their income and XP are scaled by this (env BOT_PACE).
+export const BOT_PACE = Math.max(0.05, Math.min(1, Number(process.env.BOT_PACE) || 0.4));
 
 const BASE_CAPS: Res = { gold: 1000, wood: 300, stone: 300, food: 300, iron: 150, crystal: 80 };
 
@@ -88,7 +90,7 @@ export function economyTick(w: World) {
     if (rt.blackoutUntil > t) prodPow = 0;
     const eff = cons > 0 ? Math.min(1, prodPow / cons) : 1;
 
-    let mult = (1 + CLASS_BY_ID[acc.cls].income) * wealthDamping(rt.nw) * ECONOMY_SPEED * m.all;
+    let mult = (1 + CLASS_BY_ID[acc.cls].income) * wealthDamping(rt.nw) * ECONOMY_SPEED * m.all * (acc.bot ? BOT_PACE : 1);
     if (w.revolt && w.revolt.target === acc.id) mult *= 0.75;
     const direct = emptyRes();
     for (const id of rt.bids) {
@@ -116,7 +118,7 @@ export function economyTick(w: World) {
     if (rt.keep && !rt.keep.buildEnd) {
       for (const k of RES) {
         if (income[k] > 0) continue;
-        const v = keepTrickle(k, rt.keep.level) * ECONOMY_SPEED * m.all;
+        const v = keepTrickle(k, rt.keep.level) * ECONOMY_SPEED * m.all * (acc.bot ? BOT_PACE : 1);
         if (v > 0) { direct[k] += v; income[k] += v; }
       }
     }

@@ -26,6 +26,7 @@ Environment variables. For local runs, copy `.env.example` to `.env` and fill it
 | `REQUIRE_EMAIL_VERIFY` | `1` if `SMTP_URL` set | require a 6-digit email code before a new account can play |
 | `TRUST_PROXY` | – | set to `1` behind a reverse proxy (Caddy, Fly, Render) so rate limits use the real client IP |
 | `ECONOMY_SPEED` | 0.5 | global pace of production and upkeep (0.5 = everything takes twice as long) |
+| `BOT_PACE` | 0.4 | how fast AI lords grow: their income and XP are multiplied by this (1 = same as players). They still fight just as well. |
 | `GOOGLE_CLIENT_ID` | – | enables "Sign in with Google" (see below) |
 
 Other scripts: `npm run typecheck` and `npm test`. The test is a headless 8-minute world simulation with bots, plus a save/load round-trip.

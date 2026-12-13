@@ -8,6 +8,7 @@ import {
 import { TILE_INFO } from '../shared/terrain';
 import { E, LeaderEntry } from '../shared/protocol';
 import { SpatialHash } from './spatial';
+import { BOT_PACE } from './economy';
 import type {
   Account, AccountRuntime, Player, Monster, Footman, Projectile, Building, Clan, WorldEvent, Conn, Source,
 } from './types';
@@ -190,6 +191,7 @@ export class World {
   }
 
   addXp(acc: Account, xp: number) {
+    if (acc.bot) xp *= BOT_PACE;
     acc.xp += Math.round(xp);
     const lvl = levelForXp(acc.xp);
     if (lvl > acc.level) {
