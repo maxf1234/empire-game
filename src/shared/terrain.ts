@@ -17,8 +17,8 @@ export const TILE_INFO: TileInfo[] = [
   { name: 'Plains', walk: true, build: true, speed: 1, color: [164, 168, 86] },
   { name: 'Forest', walk: true, build: true, speed: 0.82, color: [62, 118, 56] },
   { name: 'Hills', walk: true, build: true, speed: 0.88, color: [134, 126, 104] },
-  { name: 'Mountain', walk: false, build: false, speed: 0, color: [110, 104, 100] },
-  { name: 'Snowpeak', walk: false, build: false, speed: 0, color: [236, 240, 246] },
+  { name: 'Mountain', walk: true, build: false, speed: 0.75, color: [110, 104, 100] },
+  { name: 'Snowpeak', walk: true, build: false, speed: 0.7, color: [236, 240, 246] },
   { name: 'Royal Road', walk: true, build: false, speed: 1.12, color: [168, 156, 136] },
 ];
 export const DEP_NAMES = ['', 'Gold Vein', 'Iron Ore', 'Crystal'];
