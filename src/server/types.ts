@@ -1,4 +1,4 @@
-import type { Res, BuildingDef, MonsterDef, ProjType } from '../shared/defs';
+import type { Res, BuildingDef, MonsterDef, ProjType, Relic, RelicStats } from '../shared/defs';
 import type { WebSocket } from 'ws';
 
 export interface AccountRuntime {
@@ -29,6 +29,10 @@ export interface AccountRuntime {
   lastAlert: number;
   invites: Set<string>; // clan tags that invited this account
   chatReady: number;
+  rstats: RelicStats | null;  // cached bonuses of equipped relics
+  lastUnitAlert: number;
+  lastCartAlert: number;
+  markReady: number;
 }
 
 export interface Account {
@@ -71,6 +75,16 @@ export interface Account {
   mats: Record<string, number>;  // monster materials for the forge
   techs: (string | null)[];      // chosen doctrine per tier
   googleSub: string;             // Google account id ('' if none)
+  npc?: boolean;                 // the Goblin Horde: owns strongholds, never plays
+  quest?: number;                // tutorial quest index (QUESTS.length = done)
+  qBase?: number;                // counter value when the current quest began
+  mkills?: number;               // monsters slain
+  relics?: Relic[];              // bag of hero gear
+  relicEq?: number[];            // ids of equipped relics
+  tributeUntil?: number;         // world time: Goblin Tribute bonus
+  awayAt?: number;               // wall clock when they logged off (for the away report)
+  awayRes?: Res;
+  awayLog?: [string, string, number][]; // key, text, count
   rt: AccountRuntime;
 }
 
@@ -83,6 +97,7 @@ export interface Conn {
   msgBudget: number;
   ip: string;
   busy: boolean;          // an async auth step is in flight
+  look?: { x: number; y: number; until: number };  // the camera is peeking somewhere else (alerts, events)
 }
 
 export interface Player {
@@ -146,6 +161,11 @@ export interface Monster {
   lastNear: number;
   slowUntil: number;
   swingT: number;
+  persist?: boolean;      // event / stronghold monsters never despawn
+  castle?: number;        // goblin hall this guard belongs to
+  event?: number;         // world event id
+  dmgBy?: Map<number, number>; // bosses: damage dealt per account (loot is shared)
+  route?: [number, number][];  // convoys: waypoints still ahead
 }
 
 export type UnitOrder = 'guard' | 'follow' | 'move' | 'hold' | 'escort' | 'scout' | 'wander' | 'spread';
@@ -177,7 +197,7 @@ export interface Footman {
   swingT: number;
 }
 
-export interface Source { kind: 'p' | 'b' | 'm' | 'f' | 'x'; acc: number; id: number; ability?: boolean; weapon?: boolean }
+export interface Source { kind: 'p' | 'b' | 'm' | 'f' | 'x'; acc: number; id: number; ability?: boolean; weapon?: boolean; name?: string }
 
 export interface Projectile {
   id: number;
@@ -225,6 +245,14 @@ export interface Clan {
   leader: number;
   members: number[];
   created: number;
+  bank?: Res;              // shared treasury
+  log?: string[];          // recent treasury activity
 }
+
+export interface ClanWar { a: string; b: string; start: number; end: number; sa: number; sb: number }
+
+export interface TradeOffer { id: number; from: number; to: number; give: Partial<Res>; want: Partial<Res>; at: number }
+
+export interface WorldEventState { id: number; kind: 'dragon' | 'convoy' | 'meteor'; x: number; y: number; until: number; mid: number; region: string; tx?: number; ty?: number; guards: number[] }
 
 export interface WorldEvent { x: number; y: number; d: (number | string)[]; to?: number }

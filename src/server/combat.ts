@@ -11,6 +11,9 @@ import type { World } from './world';
 import type { Player, Monster, Footman, Building, Source, Projectile, Account } from './types';
 import { destroyBuilding, wipeEmpire } from './buildings';
 import { cartDestroyed, mods } from './army';
+import { relicBonus, monsterRelicDrop } from './relics';
+import { bossKilled } from './events';
+import { warScore } from './clans';
 
 // ------------------------------------------------------------------ multipliers
 export function pvpMult(w: World, attacker: number, victim: number): number {
@@ -28,7 +31,7 @@ export function pvpMult(w: World, attacker: number, victim: number): number {
 
 export function attackMult(w: World, p: Player, kind: 'melee' | 'ranged' | 'ability'): number {
   const c = CLASS_BY_ID[p.acc.cls];
-  let m = 1 + 0.01 * (p.acc.level - 1);
+  let m = 1 + 0.01 * (p.acc.level - 1) + relicBonus(p.acc).dmg;
   const md = mods(p.acc);
   const forged = (p.acc.forge[p.acc.weapon] || 0) * FORGE_BONUS + md.weapon;
   if (kind === 'melee') m += c.melee + p.acc.rt.smith * 0.08 + forged;
@@ -65,6 +68,8 @@ export function hurtPlayer(w: World, v: Player, amount: number, src: Source): nu
   let dmg = amount * pvpMult(w, src.acc, v.id);
   const armor = ARMOR_BY_ID[v.acc.armor];
   let dr = armor.dr + (armor.id !== 'none' ? Math.min(0.15, v.acc.rt.smith * 0.05) : 0);
+  const rdr = relicBonus(v.acc).dr;
+  if (rdr) dr = 1 - (1 - dr) * (1 - rdr);
   if (v.ironUntil > w.time) dr = 1 - (1 - dr) * 0.45;
   dmg *= 1 - dr;
   if (v.acc.traitorUntil > w.time && src.acc) dmg *= 1.25;
@@ -83,6 +88,11 @@ export function hurtMonster(w: World, m: Monster, amount: number, src: Source): 
   if (m.hp <= 0) return 0;
   m.hp -= amount;
   w.ev(m.x, m.y - 20, [E.HIT, Math.round(amount), 1, m.id]);
+  if (m.def.boss) {
+    let by = src.acc;
+    if (src.kind === 'f') by = w.footmen.get(src.id)?.owner || by;
+    if (by) { m.dmgBy = m.dmgBy || new Map(); m.dmgBy.set(by, (m.dmgBy.get(by) || 0) + amount); }
+  }
   if (src.kind === 'p' && w.players.has(src.acc)) {
     m.targetKind = 'p'; m.target = src.acc;
     const a = w.players.get(src.acc)!;
@@ -101,12 +111,24 @@ export function hurtFootman(w: World, f: Footman, amount: number, src: Source): 
   provoke(w, f.owner, src);
   w.ev(f.x, f.y - 20, [E.HIT, Math.round(dmg), 1, f.id]);
   if (src.kind === 'p') { f.targetKind = 'p'; f.target = src.acc; breakShield(w, src); }
+  const owner = w.accounts.get(f.owner);
+  if (owner && src.acc && f.hp > 0) {
+    const who = w.accounts.get(src.acc)?.name || 'Raiders';
+    if (f.utype === UNIT_CART && w.time - owner.rt.lastCartAlert > 15) {
+      owner.rt.lastCartAlert = w.time;
+      w.sendTo(owner.id, { t: 'alert', x: Math.round(f.x), y: Math.round(f.y), kind: 'cart', text: `🛒 ${who} is attacking your caravan!` });
+    } else if (f.utype !== UNIT_CART && w.time - owner.rt.lastUnitAlert > 25) {
+      owner.rt.lastUnitAlert = w.time;
+      w.sendTo(owner.id, { t: 'alert', x: Math.round(f.x), y: Math.round(f.y), kind: 'army', text: `🪖 ${who} is fighting your soldiers!` });
+    }
+  }
   if (f.hp <= 0) {
     w.footmen.delete(f.id);
     w.ev(f.x, f.y, [E.DIE, 2, f.id]);
     const killer = w.accounts.get(src.acc);
-    if (killer && src.acc !== f.owner) w.addXp(killer, 15);
+    if (killer && src.acc !== f.owner) { w.addXp(killer, 15); warScore(w, killer.id, f.owner, 1); }
     if (f.utype === UNIT_CART) cartDestroyed(w, f, src);
+    else w.awayNote(f.owner, 'unit', '🪖 Soldiers fell in battle');
   }
   return dmg;
 }
@@ -136,9 +158,9 @@ export function hurtBuilding(w: World, b: Building, amount: number, src: Source)
   const owner = w.accounts.get(b.owner);
   if (owner && w.time - owner.rt.lastAlert > 12) {
     owner.rt.lastAlert = w.time;
-    const who = w.accounts.get(src.acc)?.name || 'Someone';
-    w.toast(owner.id, `⚠️ ${who} is attacking your ${b.def.name}!`, 'bad');
-    w.sendTo(owner.id, { t: 'alert', x: cx, y: cy });
+    const who = src.name || w.accounts.get(src.acc)?.name || 'Someone';
+    w.sendTo(owner.id, { t: 'alert', x: Math.round(cx), y: Math.round(cy), kind: 'bld', text: `⚠️ ${who} is attacking your ${b.def.name}!` });
+    w.awayNote(owner.id, 'atk:' + who, `⚔️ ${who} attacked your buildings`);
   }
   if (b.hp <= 0) destroyBuilding(w, b, src);
   return dmg;
@@ -161,6 +183,9 @@ export function killMonster(w: World, m: Monster, src: Source) {
   let accId = src.acc;
   if (src.kind === 'f') { const f = w.footmen.get(src.id); if (f) accId = f.owner; }
   const acc = w.accounts.get(accId);
+  if (acc) acc.mkills = (acc.mkills || 0) + 1;
+  if (m.def.boss) { bossKilled(w, m, acc); return; }
+  if (acc && !acc.npc) monsterRelicDrop(w, acc, m);
   if (acc) {
     const incomeMult = 1 + CLASS_BY_ID[acc.cls].income;
     lootTo(w, acc, m.def.loot, m.mult * incomeMult, m.x, m.y);
@@ -184,7 +209,9 @@ export function killPlayer(w: World, v: Player, src: Source) {
   let killerId = src.acc;
   if ((!killerId || killerId === v.id) && w.time - v.lastHitTime < 10) killerId = v.lastHitBy;
   const K = killerId && killerId !== v.id ? w.accounts.get(killerId) : undefined;
-  if (K && !w.friendly(K.id, v.id)) {
+  if (K && !K.npc) w.awayNote(v.id, 'slain:' + K.name, `💀 ${K.name} slew your lord`);
+  if (K && !K.npc && !w.friendly(K.id, v.id)) {
+    warScore(w, K.id, v.id, 5);
     // The victim keeps their empire but loses 75% of the goods they hold; 20% goes to the killer.
     const loot = emptyRes();
     for (const k of RES) {
@@ -268,8 +295,9 @@ export function playerAttack(w: World, p: Player) {
   if (wd.kind === 'melee') {
     w.ev(p.x, p.y, [E.SWING, 0, p.id, Math.round(p.angle * 100), 0]);
     const dealt = meleeStrike(w, p.x, p.y, p.angle, wd.range, wd.arc || 1.6, wd.dmg * mult, wd.bld, src, p.id, true);
-    if (wd.lifesteal && dealt > 0 && p.hp < p.maxHp) {
-      const heal = Math.min(p.maxHp - p.hp, dealt * wd.lifesteal);
+    const steal = (wd.lifesteal || 0) + relicBonus(p.acc).steal;
+    if (steal && dealt > 0 && p.hp < p.maxHp) {
+      const heal = Math.min(p.maxHp - p.hp, dealt * steal);
       p.hp += heal;
       if (heal >= 4) w.ev(p.x, p.y, [E.HEALFX, p.id]);
     }
@@ -480,6 +508,8 @@ export function updatePlayers(w: World) {
       if (d > lim) { p.x *= lim / d; p.y *= lim / d; }
     }
     if (p.healUntil > t) p.hp = Math.min(p.maxHp, p.hp + p.healRate * DT);
+    const regen = relicBonus(p.acc).regen;
+    if (regen && p.hp < p.maxHp) p.hp = Math.min(p.maxHp, p.hp + regen * DT);
     if (p.recallAt && t >= p.recallAt) {
       p.recallAt = 0;
       const keep = p.acc.rt.keep;

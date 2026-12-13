@@ -11,6 +11,7 @@ import { UI } from './ui/hud';
 import { initAuth, logout } from './auth';
 import { processEvents } from './events';
 import { audio } from './audio';
+import { TouchControls } from './touch';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>('game');
@@ -32,8 +33,8 @@ conn.on('welcome', m => {
   inGame = true;
   $('login').classList.add('hidden');
   $('hud').classList.remove('hidden');
-  if (m.isNew) setTimeout(() => ui.open('help'), 600);
-  else if (m.needsEmail) setTimeout(() => { ui.open('account'); ui.toast('🔐 Secure your lord: add an email so you can recover your account.', 'info'); }, 900);
+  if (m.isNew) setTimeout(() => { if (ui.panel !== 'away') ui.open('help'); }, 600);   // the away report wins
+  else if (m.needsEmail) setTimeout(() => { if (ui.panel !== 'away') ui.open('account'); ui.toast('🔐 Secure your lord: add an email so you can recover your account.', 'info'); }, 900);
 });
 conn.on('s', m => {
   state.applySnapshot(m, e => state.events.push(e));
@@ -55,7 +56,9 @@ conn.on('chat', m => ui.chat(m));
 conn.on('account', m => { ui.account = m; if (!m.pending) ui.acctStep = null; ui.dirty(); });
 conn.on('acctStep', m => { ui.acctStep = m.step; if (ui.account) ui.account.pending = m.email; ui.dirty(); });
 conn.on('toast', m => ui.toast(m.text, m.kind));
-conn.on('alert', m => ui.alert(m.x, m.y));
+conn.on('alert', m => ui.alert(m));
+conn.on('away', m => ui.showAway(m));
+conn.on('quest', m => ui.questDone(m.done));
 conn.onClose = () => {
   if (inGame) { $('disconnected').classList.remove('hidden'); setTimeout(() => location.reload(), 3000); }
 };
@@ -97,10 +100,10 @@ function reconcile() {
 }
 
 function fixedStep() {
-  const k = buildMode() || ui.chatOpen ? input.moveBits() : input.moveBits();
+  const k = input.moveBits() | (touch.enabled ? touch.moveBits() : 0);
   const mw = renderer.screenToWorld(input.mouseX, input.mouseY);
-  const aim = Math.atan2(mw.y - pred.y, mw.x - pred.x);
-  const fire = input.mouseDown && !buildMode() && !overUI;
+  const aim = touch.enabled && !buildMode() ? touch.aimAngle : Math.atan2(mw.y - pred.y, mw.x - pred.x);
+  const fire = touch.enabled ? touch.firing && !buildMode() : input.mouseDown && !buildMode() && !overUI;
   seq++;
   conn.send({ t: 'in', s: seq, k, a: +aim.toFixed(3), f: fire });
   pred.a = aim;
@@ -148,9 +151,15 @@ function tryPlace() {
   if (!(input.keys.has('Shift') || def.id === 'wall' || def.id === 'gate')) ui.buildType = null;
 }
 
-input.onMouseDown = (btn) => {
+input.onMouseDown = (btn, e) => {
   audio.init();
   if (!inGame) return;
+  if (btn === 1 || (btn === 0 && e.altKey)) {   // middle click or Alt+click: mark this spot for your allies
+    e.preventDefault();
+    const mw = renderer.screenToWorld(input.mouseX, input.mouseY);
+    ui.mark(mw.x, mw.y);
+    return;
+  }
   if (btn === 0 && ui.armyTarget) { const o = ui.armyTarget; ui.armyTarget = null; armyAt(o); return; }
   if (btn === 0 && ui.buildType) tryPlace();
   if (btn === 2) {
@@ -207,6 +216,49 @@ input.on('n', () => inGame && ui.armyCommand('follow'));
 input.on('j', () => inGame && armyAt('move'));
 input.on('p', () => inGame && ui.armyCommand('guard'));
 input.on('o', () => inGame && ui.toggle('army'));
+input.on('i', () => inGame && ui.toggle('relics'));
+input.on(' ', () => inGame && ui.viewLastAlert());
+
+// ------------------------------------------------------------------ touch (phones and tablets)
+const selectAt = (sx: number, sy: number) => {
+  const mw = renderer.screenToWorld(sx, sy);
+  const id = state.occ.get(state.tkey(Math.floor(mw.x / TILE), Math.floor(mw.y / TILE)));
+  if (id) { ui.selected = id; ui.open('building'); audio.play('click'); }
+};
+const touch = new TouchControls(canvas, {
+  key: k => {
+    audio.init();
+    if (!inGame) return;
+    if (k === 'zoom+' || k === 'zoom-') { renderer.cam.zoom = Math.max(0.5, Math.min(1.6, renderer.cam.zoom * (k === 'zoom+' ? 1.15 : 0.87))); return; }
+    if (k === 'j') { ui.armyTarget = 'move'; ui.toast('🪖 Tap the map where your army should march', 'info'); return; }
+    input.trigger(k === 'space' ? ' ' : k);
+  },
+  tap: (sx, sy) => {
+    audio.init();
+    if (!inGame) return;
+    input.mouseX = sx; input.mouseY = sy;
+    if (ui.armyTarget) { const o = ui.armyTarget; ui.armyTarget = null; armyAt(o); return; }
+    if (ui.buildType) return;          // the ghost moves there; ✅ places it
+    selectAt(sx, sy);
+  },
+  drag: (sx, sy) => { if (ui.buildType || ui.armyTarget) { input.mouseX = sx; input.mouseY = sy; } },
+  hold: (sx, sy) => {
+    if (!inGame || ui.buildType) return;
+    const mw = renderer.screenToWorld(sx, sy);
+    ui.mark(mw.x, mw.y);
+    navigator.vibrate?.(30);
+  },
+  zoom: f => { renderer.cam.zoom = Math.max(0.5, Math.min(1.6, renderer.cam.zoom * f)); },
+});
+$('menu').addEventListener('click', e => {
+  const b = (e.target as HTMLElement).closest('button');
+  if (!b) return;
+  $('menu').classList.toggle('open', b.id === 'menu-more' && !$('menu').classList.contains('open'));
+});
+if (touch.enabled) ui.questOpen = false;
+$('tb-place').addEventListener('click', () => { tryPlace(); });
+$('tb-cancel').addEventListener('click', () => { ui.buildType = null; });
+let wasBuilding: string | null = null;
 for (let i = 1; i <= 9; i++) input.on(String(i), () => {
   const w = state.me?.weapons[i - 1];
   if (w) conn.send({ t: 'weapon', id: w });
@@ -236,6 +288,20 @@ function frame(now: number) {
     ? { x: pred.prevX + (pred.x - pred.prevX) * alpha + pred.visX, y: pred.prevY + (pred.y - pred.prevY) * alpha + pred.visY, a: pred.a, moving: pred.moving }
     : sp ? { x: sp.x, y: sp.y, a: sp.a, moving: false } : null;
 
+  if (touch.enabled) {
+    // in build mode the ghost starts in the middle of the screen; otherwise abilities aim along the right stick
+    if (ui.buildType !== wasBuilding) {
+      wasBuilding = ui.buildType;
+      if (ui.buildType) { input.mouseX = innerWidth / 2; input.mouseY = innerHeight / 2 - 60; }
+      $('tbuild').classList.toggle('hidden', !ui.buildType);
+    }
+    if (!ui.buildType && !ui.armyTarget && meView) {
+      const s = renderer.worldToScreen(meView.x, meView.y);
+      input.mouseX = s.x + Math.cos(touch.aimAngle) * 170;
+      input.mouseY = s.y + Math.sin(touch.aimAngle) * 170;
+    }
+  }
+
   // wall dragging
   if (ui.buildType && input.mouseDown && (ui.buildType === 'wall' || ui.buildType === 'gate')) {
     const def = BUILDING_BY_ID[ui.buildType];
@@ -254,7 +320,7 @@ function frame(now: number) {
   }
   const hoverId = state.occ.get(state.tkey(Math.floor(mw.x / TILE), Math.floor(mw.y / TILE))) || 0;
   canvas.style.cursor = ui.buildType ? 'cell' : hoverId ? 'pointer' : 'crosshair';
-  const view: ViewState = { me: meView, mouseWorld: mw, ghost, selected: ui.panel === 'building' ? ui.selected : 0, hover: hoverId, showTerritory: input.keys.has('t') };
+  const view: ViewState = { me: meView, mouseWorld: touch.enabled && !ui.buildType && meView ? { x: meView.x, y: meView.y } : mw, ghost, selected: ui.panel === 'building' ? ui.selected : 0, hover: hoverId, showTerritory: input.keys.has('t'), camTarget: ui.camTarget(), marks: ui.marks() };
   renderer.render(dt, view);
   ui.update();
   audio.updateMusic(renderer.night);

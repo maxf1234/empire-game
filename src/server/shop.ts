@@ -109,7 +109,7 @@ export function trade(w: World, acc: Account, res: string, amount: number, dir: 
 
 export function placeBounty(w: World, acc: Account, name: string, amount: number): string | null {
   const target = w.byName.get(String(name).toLowerCase());
-  if (!target) return 'No such player';
+  if (!target || target.npc) return 'No such player';
   if (target.id === acc.id) return 'You cannot put a bounty on yourself';
   amount = Math.floor(amount);
   if (!(amount >= 50)) return 'Minimum bounty is 50 gold';
@@ -122,7 +122,7 @@ export function placeBounty(w: World, acc: Account, name: string, amount: number
 
 export function give(w: World, acc: Account, name: string, res: string, amount: number): string | null {
   const target = w.byName.get(String(name).toLowerCase());
-  if (!target || target.id === acc.id) return 'No such player';
+  if (!target || target.id === acc.id || target.npc) return 'No such player';
   if (!(RES as readonly string[]).includes(res)) return 'Bad resource';
   amount = Math.floor(amount);
   const r = res as ResName;

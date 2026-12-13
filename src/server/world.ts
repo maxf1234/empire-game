@@ -9,15 +9,16 @@ import { TILE_INFO } from '../shared/terrain';
 import { E, LeaderEntry } from '../shared/protocol';
 import { SpatialHash } from './spatial';
 import { BOT_PACE } from './economy';
+import { relicBonus } from './relics';
 import type {
-  Account, AccountRuntime, Player, Monster, Footman, Projectile, Building, Clan, WorldEvent, Conn, Source,
+  Account, AccountRuntime, Player, Monster, Footman, Projectile, Building, Clan, WorldEvent, Conn, Source, ClanWar, TradeOffer, WorldEventState,
 } from './types';
 
 export function newRuntime(): AccountRuntime {
   return {
     bids: new Set(), keep: null, nw: 0, bldValue: 0, powerProd: 0, powerCons: 0, eff: 1, income: emptyRes(), upkeep: 0,
     caps: emptyRes(), blackoutUntil: 0, infoVer: 1, rank: 0, smith: 0, footmen: 0, royalBounty: 0, lastAlert: 0,
-    invites: new Set(), chatReady: 0, pop: 0, popUnits: 0, popWork: 0, staff: 1, pactOffers: new Set(), vis: [], foes: new Map(), spotted: new Set(),
+    invites: new Set(), chatReady: 0, rstats: null, lastUnitAlert: 0, lastCartAlert: 0, markReady: 0, pop: 0, popUnits: 0, popWork: 0, staff: 1, pactOffers: new Set(), vis: [], foes: new Map(), spotted: new Set(),
   };
 }
 
@@ -54,7 +55,13 @@ export class World {
   savedAt = 0;   // wall-clock time of the save this world was loaded from (for offline catch-up)
   meteors: { x: number; y: number; at: number; src: Source; dmg: number }[] = [];
   keeps = new Set<Building>();
-  claims = new Set<Building>();   // keeps + outposts: everything that claims territory
+  claims = new Set<Building>();   // keeps + outposts + goblin halls: everything that claims territory
+  wars: ClanWar[] = [];
+  offers = new Map<number, TradeOffer>();
+  wevents: WorldEventState[] = [];
+  nextEventAt = 0;
+  castleNextAt = 0;
+  goblinId = 0;
 
   // hooks wired up by the network layer
   sendTo: (accId: number, msg: unknown) => void = () => {};
@@ -121,6 +128,22 @@ export class World {
     return this.occ.has(this.tkey(tx, ty));
   };
 
+  /** Flying things (dragons, convoys on the old roads) only avoid the Royal Town. */
+  flyBlock = (tx: number, ty: number): boolean => Math.hypot(tx + 0.5, ty + 0.5) < SAFE_RADIUS_TILES + 3;
+
+  /** Is a real person watching this account right now? */
+  online(accId: number): boolean { return !!this.players.get(accId)?.conn; }
+
+  /** Remember something that happened while the lord was away, for their "while you were away" report. */
+  awayNote(accId: number, key: string, text: string) {
+    const a = this.accounts.get(accId);
+    if (!a || a.bot || a.npc || !a.awayAt || this.online(accId)) return;
+    const log = a.awayLog || (a.awayLog = []);
+    const e = log.find(l => l[0] === key);
+    if (e) { e[2]++; return; }
+    if (log.length < 40) log.push([key, text, 1]);
+  }
+
   tileSpeed(x: number, y: number): number {
     return TILE_INFO[this.terrain.tile(Math.floor(x / TILE), Math.floor(y / TILE))].speed || 1;
   }
@@ -178,12 +201,12 @@ export class World {
 
   maxHp(acc: Account): number {
     const c = CLASS_BY_ID[acc.cls], a = ARMOR_BY_ID[acc.armor];
-    return Math.round(BASE_HP + c.hp + a.hp + 4 * (acc.level - 1));
+    return Math.round(BASE_HP + c.hp + a.hp + 4 * (acc.level - 1) + relicBonus(acc).hp);
   }
 
   speed(p: Player): number {
     const c = CLASS_BY_ID[p.acc.cls], a = ARMOR_BY_ID[p.acc.armor];
-    let s = PLAYER_SPEED * (1 + c.speed + a.speed);
+    let s = PLAYER_SPEED * (1 + c.speed + a.speed) * (1 + relicBonus(p.acc).spd);
     if (p.hasteUntil > this.time) s *= 1.3;
     if (p.slowUntil > this.time) s *= 0.5;
     if (p.recallAt) s *= 0.35;
@@ -269,7 +292,7 @@ export class World {
       acc.rt.bids.add(b.id);
       if (b.type === 'keep') { acc.rt.keep = b; this.keeps.add(b); }
     }
-    if (b.type === 'keep' || b.type === 'outpost') { this.claims.add(b); if (b.type === 'outpost' && b.connected === undefined) b.connected = true; }
+    if (b.type === 'keep' || b.type === 'outpost' || b.type === 'goblinhall') { this.claims.add(b); if (b.type === 'outpost' && b.connected === undefined) b.connected = true; }
   }
 
   removeBuilding(b: Building) {

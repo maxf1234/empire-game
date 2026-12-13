@@ -60,6 +60,7 @@ export interface BuildingDef {
   depot?: boolean;             // caravans deliver here
   vision?: number;
   explode?: { dmg: number; r: number };
+  npc?: boolean;               // only the Goblin Horde builds these
 }
 
 export const BUILDINGS: BuildingDef[] = [
@@ -122,6 +123,9 @@ export const BUILDINGS: BuildingDef[] = [
     w: 1, h: 1, cost: { stone: 6 }, hp: 700, power: 0, unlock: 1, buildTime: 4 },
   { id: 'gate', name: 'Gate', cat: 'defense', desc: 'A wall that you and your clan can walk through.',
     w: 1, h: 1, cost: { wood: 10, stone: 10 }, hp: 550, power: 0, unlock: 1, buildTime: 8 },
+  { id: 'goblinhall', name: 'Goblin Stronghold', cat: 'core', desc: 'A goblin warlord\'s hall, ringed by towers and walls. Smash it for a huge hoard, a relic and the Goblin Tribute (+15% production for 30 minutes).',
+    w: 4, h: 4, cost: { gold: 4000, stone: 1500, wood: 1500 }, hp: 7000, power: 0, unlock: 99, buildTime: 1, npc: true,
+    turret: { range: 320, dmg: 16, rate: 0.7, proj: 'arrow' } },
 ];
 const WORKERS: Record<string, number> = {
   farm: 2, lumbermill: 2, quarry: 3, goldmine: 3, ironmine: 3, crystalmine: 4, market: 2, windmill: 1, watermill: 1,
@@ -164,7 +168,7 @@ export function keepRadius(level: number): number { return 10 + 3 * (level - 1);
 export function outpostRadius(level: number): number { return 6 + 2 * (level - 1); } // tiles
 /** Territory radius (tiles) claimed by a building, 0 if it claims none. */
 export function claimRadius(type: string, level: number): number {
-  return type === 'keep' ? keepRadius(level) : type === 'outpost' ? outpostRadius(level) : 0;
+  return type === 'keep' ? keepRadius(level) : type === 'outpost' ? outpostRadius(level) : type === 'goblinhall' ? 10 : 0;
 }
 /** How many outposts a lord may hold at a given keep level. */
 export function maxOutposts(keepLevel: number): number { return 1 + keepLevel; }
@@ -278,6 +282,10 @@ export const CLASS_BY_ID: Record<string, ClassDef> = Object.fromEntries(CLASSES.
 export interface MonsterDef {
   id: string; name: string; hp: number; dmg: number; rate: number; speed: number; r: number;
   range: number; aggro: number; ranged?: boolean; biomes: number[]; loot: Cost; xp: number; color: string;
+  boss?: boolean;      // world-event boss: loot is shared by everyone who hurt it
+  passive?: boolean;   // never attacks, follows its own route
+  fly?: boolean;       // ignores terrain and buildings
+  proj?: ProjType; splash?: number;
 }
 export const MONSTERS: MonsterDef[] = [
   { id: 'wolf', name: 'Wolf', hp: 45, dmg: 7, rate: 0.9, speed: 165, r: 12, range: 30, aggro: 280, biomes: [T.FOREST, T.GRASS], loot: { gold: 7 }, xp: 10, color: '#6b6b70' },
@@ -286,7 +294,13 @@ export const MONSTERS: MonsterDef[] = [
   { id: 'archer', name: 'Bandit Archer', hp: 55, dmg: 8, rate: 1.4, speed: 140, r: 13, range: 380, aggro: 420, ranged: true, biomes: [T.PLAINS, T.SAND, T.GRASS], loot: { gold: 18, wood: 6 }, xp: 18, color: '#3e5a2c' },
   { id: 'troll', name: 'Hill Troll', hp: 320, dmg: 22, rate: 1.5, speed: 95, r: 22, range: 44, aggro: 260, biomes: [T.HILLS], loot: { gold: 45, stone: 25 }, xp: 55, color: '#5e7a5a' },
   { id: 'golem', name: 'Crystal Golem', hp: 520, dmg: 30, rate: 1.8, speed: 80, r: 24, range: 48, aggro: 240, biomes: [T.HILLS], loot: { gold: 70, crystal: 8, iron: 10 }, xp: 85, color: '#8f7ad6' },
+  // the ones below never spawn in the wild: goblin strongholds and world events bring them
+  { id: 'goblin', name: 'Goblin Raider', hp: 110, dmg: 12, rate: 0.85, speed: 165, r: 12, range: 32, aggro: 330, biomes: [], loot: { gold: 28, iron: 3 }, xp: 24, color: '#6f9a3a' },
+  { id: 'dragon', name: 'Ember Dragon', hp: 9000, dmg: 38, rate: 1.7, speed: 120, r: 36, range: 330, aggro: 520, ranged: true, proj: 'fireball', splash: 75, fly: true, boss: true, biomes: [], loot: { gold: 2500, crystal: 90, iron: 120 }, xp: 1400, color: '#c0392b' },
+  { id: 'convoy', name: 'Merchant Convoy', hp: 3200, dmg: 0, rate: 9, speed: 140, r: 26, range: 0, aggro: 0, passive: true, fly: true, boss: true, biomes: [], loot: { gold: 1800, iron: 60, crystal: 25, food: 200 }, xp: 450, color: '#d4a017' },
+  { id: 'shard', name: 'Fallen Star', hp: 2400, dmg: 0, rate: 9, speed: 0, r: 24, range: 0, aggro: 0, passive: true, boss: true, biomes: [], loot: { crystal: 160, gold: 400, stone: 200 }, xp: 300, color: '#9fd8ff' },
 ];
+export const M_GOBLIN = 6, M_DRAGON = 7, M_CONVOY = 8, M_SHARD = 9;
 export const MONSTER_INDEX: Record<string, number> = Object.fromEntries(MONSTERS.map((m, i) => [m.id, i]));
 
 export const FOOTMAN = { hp: 130, dmg: 11, rate: 0.9, speed: 145, r: 13, range: 34, guard: 360, leash: 520, food: 0.15 };
@@ -319,8 +333,66 @@ export const MATERIALS: Record<string, { name: string; icon: string }> = {
 };
 export const MAT_DROPS: Record<string, [string, number][]> = {
   wolf: [['fang', 0.12]], boar: [['fang', 0.12]], bandit: [['fang', 0.08]], archer: [['fang', 0.08]],
-  troll: [['trollheart', 0.3]], golem: [['golemcore', 0.35]],
+  troll: [['trollheart', 0.3]], golem: [['golemcore', 0.35]], goblin: [['fang', 0.1]],
 };
+
+// ---------------------------------------------------------------- Relics (hero gear with random bonuses)
+export interface RelicAffix { id: string; name: string; min: number; max: number; pct: boolean; desc: string }
+export const RELIC_AFFIXES: RelicAffix[] = [
+  { id: 'dmg', name: 'Might', min: 0.03, max: 0.07, pct: true, desc: 'damage' },
+  { id: 'hp', name: 'the Bear', min: 10, max: 26, pct: false, desc: 'max health' },
+  { id: 'spd', name: 'the Hare', min: 0.02, max: 0.045, pct: true, desc: 'move speed' },
+  { id: 'dr', name: 'the Turtle', min: 0.02, max: 0.045, pct: true, desc: 'damage reduction' },
+  { id: 'regen', name: 'the Troll', min: 0.6, max: 1.6, pct: false, desc: 'health per second' },
+  { id: 'gold', name: 'the Merchant', min: 0.03, max: 0.07, pct: true, desc: 'gold production' },
+  { id: 'steal', name: 'the Leech', min: 0.02, max: 0.05, pct: true, desc: 'melee lifesteal' },
+];
+export const RELIC_AFFIX_BY_ID: Record<string, RelicAffix> = Object.fromEntries(RELIC_AFFIXES.map(a => [a.id, a]));
+export const RELIC_BASES = [
+  { id: 'ring', name: 'Ring', icon: '💍' }, { id: 'amulet', name: 'Amulet', icon: '📿' }, { id: 'charm', name: 'Charm', icon: '🧿' },
+  { id: 'idol', name: 'Idol', icon: '🗿' }, { id: 'sigil', name: 'Sigil', icon: '🔱' }, { id: 'tome', name: 'Tome', icon: '📕' },
+];
+export const RARITIES = [
+  { name: 'Common', color: '#cfcfcf', affixes: 1, mult: 1, salvage: { gold: 40 } as Cost },
+  { name: 'Rare', color: '#4da6ff', affixes: 2, mult: 1.25, salvage: { gold: 120, iron: 10 } as Cost },
+  { name: 'Epic', color: '#b57dff', affixes: 3, mult: 1.55, salvage: { gold: 300, crystal: 10 } as Cost },
+  { name: 'Legendary', color: '#ffa630', affixes: 4, mult: 2, salvage: { gold: 800, crystal: 35 } as Cost },
+];
+export interface Relic { id: number; base: string; rar: number; aff: [string, number][] }
+export const RELIC_SLOTS = 3, RELIC_BAG = 16;
+export function relicName(r: Relic): string {
+  const b = RELIC_BASES.find(x => x.id === r.base) || RELIC_BASES[0];
+  return `${RARITIES[r.rar].name} ${b.name} of ${RELIC_AFFIX_BY_ID[r.aff[0]?.[0]]?.name || 'Mystery'}`;
+}
+export function relicIcon(r: Relic): string { return (RELIC_BASES.find(x => x.id === r.base) || RELIC_BASES[0]).icon; }
+export function affixText(id: string, v: number): string {
+  const a = RELIC_AFFIX_BY_ID[id];
+  if (!a) return '';
+  return a.pct ? `+${(v * 100).toFixed(1)}% ${a.desc}` : `+${v.toFixed(a.id === 'regen' ? 1 : 0)} ${a.desc}`;
+}
+export type RelicStats = Record<string, number>;
+export function relicStats(list: Relic[]): RelicStats {
+  const s: RelicStats = { dmg: 0, hp: 0, spd: 0, dr: 0, regen: 0, gold: 0, steal: 0 };
+  for (const r of list) for (const [k, v] of r.aff) s[k] = (s[k] || 0) + v;
+  s.dr = Math.min(0.3, s.dr); s.spd = Math.min(0.25, s.spd); s.steal = Math.min(0.3, s.steal);
+  return s;
+}
+
+// ---------------------------------------------------------------- Tutorial quests
+export interface QuestDef { text: string; hint: string; goal: number; reward: Cost; xp: number }
+export const QUESTS: QuestDef[] = [
+  { text: 'Found your Keep', hint: 'Walk out of the Royal Town, press B (or 🔨) and place your Keep. Pick land near forest, hills and water.', goal: 1, reward: { gold: 100 }, xp: 20 },
+  { text: 'Build a Farm', hint: 'Farms grow food on open grassland inside your territory.', goal: 1, reward: { gold: 40, wood: 60 }, xp: 20 },
+  { text: 'Build a Lumber Mill', hint: 'Place it next to forest — more trees nearby means more wood.', goal: 1, reward: { gold: 60 }, xp: 25 },
+  { text: 'Build a Windmill', hint: 'Most buildings need ⚡ power. Windmills on hills give +50%.', goal: 1, reward: { wood: 50, stone: 40 }, xp: 25 },
+  { text: 'Build Houses', hint: 'Every building needs workers. Houses give them a home.', goal: 1, reward: { gold: 50, food: 60 }, xp: 25 },
+  { text: 'Build a Quarry', hint: 'Place it next to hills to quarry stone.', goal: 1, reward: { gold: 80, wood: 40 }, xp: 30 },
+  { text: 'Hunt 3 monsters', hint: 'Leave your walls and slay wolves, boars or bandits (hold left click to attack).', goal: 3, reward: { gold: 60 }, xp: 40 },
+  { text: 'Upgrade your Keep to level 2', hint: 'Right-click your Keep and press Upgrade. It widens your land and unlocks new buildings.', goal: 2, reward: { gold: 150, stone: 150 }, xp: 60 },
+  { text: 'Build a Barracks', hint: 'Barracks train soldiers. Find it in the Military tab of the build menu.', goal: 1, reward: { gold: 150, food: 100 }, xp: 60 },
+  { text: 'Train 3 soldiers', hint: 'Right-click your Barracks and train Spearmen or Archers.', goal: 3, reward: { gold: 100, iron: 40 }, xp: 70 },
+  { text: 'Plant an Outpost', hint: 'Outposts claim new land anywhere. Their goods come home by caravan — protect them!', goal: 1, reward: { gold: 200 }, xp: 80 },
+];
 /** Monster materials needed to temper to `lvl`. */
 export function forgeMats(lvl: number): Record<string, number> {
   return lvl === 3 ? { fang: 2 } : lvl === 4 ? { trollheart: 1, fang: 2 } : lvl === 5 ? { golemcore: 1, trollheart: 1 } : {};

@@ -27,6 +27,8 @@ Environment variables. For local runs, copy `.env.example` to `.env` and fill it
 | `TRUST_PROXY` | – | set to `1` behind a reverse proxy (Caddy, Fly, Render) so rate limits use the real client IP |
 | `ECONOMY_SPEED` | 0.5 | global pace of production and upkeep (0.5 = everything takes twice as long) |
 | `BOT_PACE` | 0.4 | how fast AI lords grow: their income and XP are multiplied by this (1 = same as players). They still fight just as well. |
+| `EVENT_MINUTES` | 11 | average minutes between world events (dragon, convoy, fallen star). Events only start while real players are online |
+| `CASTLES` | 3 | how many goblin strongholds stand in the world at once (0 turns them off) |
 | `GOOGLE_CLIENT_ID` | – | enables "Sign in with Google" (see below) |
 
 Other scripts: `npm run typecheck` and `npm test`. The test is a headless 8-minute world simulation with bots, plus a save/load round-trip.
@@ -50,6 +52,8 @@ Set `ADMIN_PASS`, then type these in the in-game chat. The game handles them as 
 Without `confirm`, the reset command only explains what it would do. With `confirm`, everyone online gets a 30-second warning first. The current save is backed up as `world.json.bak-<date>` next to it, so you can restore it by renaming the backup to `world.json` while the server is stopped.
 
 Other commands are `/admin <pass> give <name> <resource> <amount>`, `xp <name> <amount>` and `say <text>`.
+
+To try the new content: `/admin <pass> event dragon` (or `convoy`, `meteor`) starts a world event now, and `/admin <pass> castle 3` raises a goblin stronghold of level 1 to 3.
 
 ## Accounts
 
@@ -145,6 +149,32 @@ The button then appears on the sign-in and sign-up screens. The server verifies 
   * Killed by a monster: you lose 10% of your gold.
   * After respawning you get a 5-minute shield, which breaks if you attack.
 * **Clans:** up to 5 members. Betrayal is allowed, but leaving marks you a *Traitor* for 10 minutes (+25% damage taken).
+  * **Treasury:** anyone deposits, the leader hands goods out. A log shows who did what.
+  * **Clan wars:** a leader declares war on another clan. After 1 minute's warning there are 30 minutes of scoring: lord slain 5, Keep 15, building 2, soldier 1. The winner takes 20% of the loser's treasury plus 1000 gold.
+  * **Clan chat** is in the clan panel.
+* **Ally trading (L):** clanmates and pact partners can send each other trade offers. The offered goods are held until the offer is accepted, declined or expires (5 minutes). Bots accept fair deals.
+
+### Quests, events, strongholds and relics
+
+* **Quests:** new lords follow an 11-step chain (Keep, farm, lumber mill, windmill, houses, quarry, hunt, Keep level 2, barracks, soldiers, outpost), each with a reward. Veteran accounts skip it.
+* **While you were away:** after 90 seconds or more offline, the next login shows what the empire produced and what happened (attacks, caravans, buildings lost).
+* **World events** every `EVENT_MINUTES`:
+  * 🐉 **Ember Dragon:** a flying boss that lands near a grown empire and burns buildings.
+  * 💰 **Merchant convoy:** a guarded wagon that crosses the realm; rob it before it arrives.
+  * ☄️ **Fallen star:** a crystal shard guarded by golems.
+  * Everyone who damaged the boss shares its loot by damage dealt (at least 10% each), and may get a relic.
+* **☠ Goblin strongholds:** neutral fortresses with towers, walls and a garrison that respawns. Their level (1 to 3) grows with distance from the Royal Town. Destroying the great hall pays a hoard, a relic, XP and the Goblin Tribute (+15% production for 30 minutes) to the attacker and nearby allies. A new one rises elsewhere 10 minutes later.
+* **Relics (I):** rings, amulets, idols and more, Common to Legendary, with 1 to 4 random bonuses (damage, health, speed, armor, regeneration, gold, life steal). Wear 3, carry 16, melt the rest for gold.
+
+### Alerts and marks
+
+* Alerts for attacks on your buildings, soldiers and caravans, and for world events, flash on the minimap and point at the spot from the screen edge. **Space** or 👁 jumps the camera there for a few seconds.
+* **Alt+click**, middle click or 📍 on the world map marks a spot for your clan and allies.
+
+### Phones and tablets
+
+* Touch controls appear automatically: a move stick, an aim-and-attack stick, ability, potion and bomb buttons, an army bar, pinch zoom, tap to manage a building, hold to mark a spot, and drag-then-✅ to place buildings.
+* The layout adapts to upright and sideways phones, and the ☰ button holds every menu.
 
 ### Keeping the leaders in check
 

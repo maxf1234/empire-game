@@ -2,7 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#1a1410">
 <title>Empire — Build. Conquer. Survive.</title>
 <link rel="stylesheet" href="style.css">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏰</text></svg>">
@@ -95,6 +98,7 @@
 <div id="hud" class="hidden">
   <div id="resbar" class="ui-block"></div>
   <div id="status"></div>
+  <div id="quest" class="ui-block hidden"></div>
 
   <div id="topright" class="ui-block">
     <canvas id="minimap" width="180" height="180" title="Click for the world map (M)"></canvas>
@@ -103,13 +107,15 @@
   </div>
 
   <div id="menu" class="ui-block">
+    <button id="menu-more" title="Menu">☰</button>
     <button id="menu-build" title="Build (B)">🔨<span>B</span></button>
     <button id="menu-shop" title="Shop (V)">🛒<span>V</span></button>
     <button id="menu-clan" title="Clan (C)">🛡️<span>C</span></button>
     <button id="menu-ranks" title="Rankings (Tab)">🏆<span>Tab</span></button>
     <button id="menu-army" title="Army (O)">🪖<span>O</span></button>
     <button id="menu-tech" title="Doctrines (K)">📖<span>K</span></button>
-    <button id="menu-diplo" title="Diplomacy (L)">🤝<span>L</span></button>
+    <button id="menu-diplo" title="Diplomacy &amp; trade (L)">🤝<span>L</span></button>
+    <button id="menu-relics" title="Relics (I)">🎒<span>I</span></button>
     <button id="menu-map" title="World map (M)">🗺️<span>M</span></button>
     <button id="menu-help" title="How to play (H)">📜<span>H</span></button>
     <button id="menu-account" title="Account">👤</button>
@@ -148,7 +154,25 @@
     <div id="panel-body"></div>
   </div>
 
-  <div id="bigmap" class="hidden"><canvas id="bigmapc"></canvas><div class="bmhint">World map — click or press M to close</div></div>
+  <div id="bigmap" class="hidden"><canvas id="bigmapc"></canvas>
+    <div class="bmbar"><button id="bm-ping">📍 Mark a spot</button><button id="bm-close">✕ Close</button></div>
+    <div class="bmhint" id="bmhint">World map — right-click to mark a spot for your allies · M or ✕ to close</div></div>
+
+  <div id="touch" class="hidden">
+    <div id="stick-l" class="stick"><div class="knob"></div></div>
+    <div id="stick-r" class="stick"><div class="knob"></div><span class="lbl">⚔️</span></div>
+    <div id="tbtns">
+      <button data-k="q" class="tb ab">Q</button><button data-k="e" class="tb ab">E</button>
+      <button data-k="r" class="tb ab">R</button><button data-k="f" class="tb ab">F</button>
+      <button data-k="z" class="tb">🧪</button><button data-k="x" class="tb">💣</button>
+    </div>
+    <div id="tbar">
+      <button data-k="n" title="Army: follow me">🪖↩</button><button data-k="j" title="Army: march where you aim">🪖➜</button>
+      <button data-k="p" title="Army: guard home">🏰</button><button data-k="space" title="Look at the latest alert">👁</button>
+      <button data-k="zoom-" title="Zoom out">➖</button><button data-k="zoom+" title="Zoom in">➕</button>
+    </div>
+    <div id="tbuild" class="hidden"><span>Drag to aim · </span><button id="tb-place">✅ Place</button><button id="tb-cancel">✖</button></div>
+  </div>
 
   <div id="death" class="hidden">
     <div class="dtitle">YOU HAVE FALLEN</div>

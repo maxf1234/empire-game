@@ -266,3 +266,115 @@ input.code { font-size: 28px; letter-spacing: 12px; text-align: center; width: 2
 #chat-open:hover { border-color: var(--gold); }
 #chat-open span { font-size: 10px; color: #a8916a; margin-left: 4px; }
 #chat.open #chat-open { display: none; }
+
+/* ------------------------------------------------ quests, alerts, relics, clan, trade */
+#quest { position: absolute; top: 56px; left: 8px; width: 270px; background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--gold); border-radius: 8px; padding: 7px 10px; font-size: 13px; cursor: pointer; }
+#panel:not(.hidden) ~ #quest { display: none; }
+#quest .qh { color: var(--gold); font-family: var(--serif); font-size: 12px; letter-spacing: 1px; }
+#quest .qt { float: right; color: #a8916a; }
+#quest .qn { margin-top: 3px; }
+#quest .qn b { color: #fff; float: right; }
+#quest .qbar { height: 5px; background: #1a160a; border-radius: 3px; overflow: hidden; margin-top: 5px; }
+#quest .qbar div { height: 100%; background: linear-gradient(90deg, #c9a227, #ffe17a); transition: width .3s; }
+#quest .qd { margin-top: 6px; color: #d8c8a8; font-size: 12px; line-height: 1.4; }
+#quest .qr { margin-top: 4px; color: #8fe07a; font-size: 12px; }
+#quest.flash { animation: qflash 1.2s ease-out; }
+@keyframes qflash { 0% { box-shadow: 0 0 0 0 rgba(241,199,91,0.9); } 100% { box-shadow: 0 0 0 18px rgba(241,199,91,0); } }
+.toast .view { margin-left: 8px; background: #3a2a18; border: 1px solid var(--gold-d); color: #fff; border-radius: 5px; padding: 2px 8px; font-size: 12px; pointer-events: auto; }
+#toasts .toast { pointer-events: auto; }
+.bmbar { display: flex; gap: 8px; margin-top: 12px; }
+.bmbar button { background: var(--panel); border: 1px solid var(--gold-d); color: #fff; border-radius: 8px; padding: 8px 14px; font-size: 14px; }
+#bm-ping.on { border-color: #6ab8ff; background: #1c3048; box-shadow: 0 0 12px rgba(100,180,255,0.5); }
+.treasury { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px; background: rgba(0,0,0,0.25); border-radius: 6px; font-weight: bold; }
+.form select, #trto { background: #1a120c; border: 1px solid var(--gold-d); color: #fff; border-radius: 6px; padding: 5px; font-family: inherit; }
+.clog, .cchat { max-height: 150px; overflow-y: auto; background: rgba(0,0,0,0.25); border-radius: 6px; padding: 6px 8px; font-size: 12px; line-height: 1.5; color: #d8c8a8; margin: 6px 0; }
+.cchat { color: #b8f0b0; }
+.war { display: flex; align-items: center; justify-content: space-between; padding: 10px; background: linear-gradient(90deg, rgba(60,120,60,0.25), rgba(0,0,0,0.3), rgba(140,40,30,0.3)); border: 1px solid #6a3020; border-radius: 8px; }
+.wside { display: flex; flex-direction: column; align-items: center; font-size: 13px; }
+.wside b { font-size: 26px; color: #fff; }
+.wside.us b { color: #9fe890; } .wside.them b { color: #ff9a7a; }
+.wvs { color: var(--gold); font-family: var(--serif); }
+.tgrid { display: grid; grid-template-columns: 72px repeat(6, 1fr); gap: 4px; align-items: center; margin: 6px 0; }
+.tgrid .th { text-align: center; font-size: 16px; }
+.tgrid .tl { font-size: 12px; color: #c9b48a; }
+.tgrid input { width: 100%; min-width: 0; background: #1a120c; border: 1px solid #4a3a22; color: #fff; border-radius: 5px; padding: 5px 3px; font-size: 12px; text-align: center; }
+.row.relic .big { font-size: 24px; }
+
+/* ------------------------------------------------ touch controls */
+#touch { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+#touch > * { pointer-events: auto; }
+.stick { position: absolute; bottom: 24px; width: 124px; height: 124px; border-radius: 50%; background: rgba(20,14,8,0.35); border: 2px solid rgba(241,199,91,0.35); touch-action: none; }
+.stick.on { background: rgba(40,28,14,0.5); border-color: rgba(241,199,91,0.7); }
+#stick-l { left: 20px; }
+#stick-r { right: 20px; }
+.stick .knob { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px 0 0 -27px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, rgba(255,233,160,0.9), rgba(184,134,11,0.8)); box-shadow: 0 2px 8px rgba(0,0,0,0.5); pointer-events: none; }
+.stick .lbl { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 24px; pointer-events: none; }
+#tbtns { position: absolute; display: grid; gap: 7px; }
+.tb, #tbar button, #tbuild button { width: 48px; height: 48px; border-radius: 50%; background: rgba(22,16,12,0.82); border: 2px solid var(--gold-d); color: #fff; font-size: 17px; font-weight: bold; touch-action: manipulation; }
+.tb.on, #tbar button.on { background: #5a4020; border-color: var(--gold); }
+#tbar { position: absolute; display: flex; gap: 5px; }
+#tbar button { width: 40px; height: 40px; border-radius: 10px; font-size: 14px; font-weight: normal; }
+#tbuild { position: absolute; left: 50%; top: 30%; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; background: var(--panel); border: 1px solid var(--gold-d); border-radius: 10px; padding: 6px 10px; font-size: 13px; white-space: nowrap; }
+#tbuild button { width: auto; height: 40px; border-radius: 8px; padding: 0 14px; font-size: 14px; }
+#menu-more { display: none; }
+
+body.touch #menu-more { display: block; }
+body.touch #menu:not(.open) > button:not(#menu-more):not(#menu-build) { display: none; }
+body.touch #menu { top: 128px; right: 8px; max-height: none; flex-direction: row; flex-wrap: wrap; width: 44px; z-index: 12; }
+body.touch #menu.open { width: 190px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 5px; }
+body.touch #menu button { width: 40px; height: 40px; font-size: 17px; }
+body.touch #menu button span, body.touch #chat-open span, body.touch .slot .key { display: none; }
+body.touch #slots { display: none; }
+body.touch #bottom { transform: translateX(-50%) scale(0.72); transform-origin: bottom center; }
+body.touch #vitals { width: 340px; }
+body.touch #quest { top: 44px; width: 210px; font-size: 12px; padding: 5px 8px; }
+body.touch #status { font-size: 11px; line-height: 1.9; max-width: 60vw; }
+body.touch #status span { padding: 2px 8px; }
+body.touch #toasts { top: 130px; right: 60px; width: min(300px, 55vw); }
+body.touch .toast { font-size: 12px; padding: 6px 10px; }
+body.touch #chat { width: min(300px, 46vw); }
+body.touch #chatlog { max-height: 72px; font-size: 11px; }
+body.touch .card .ds { display: none !important; }
+body.touch #resbar { max-width: calc(100vw - 140px); gap: 3px; }
+body.touch .res { min-width: 0; padding: 3px 6px; font-size: 12px; }
+body.touch .res .cap, body.touch .res .inc { display: none; }
+body.touch #topright { width: 120px; }
+body.touch #minimap { width: 110px; height: 110px; }
+body.touch #lbmini, body.touch #region { display: none; }
+
+/* phone held sideways: sticks in the corners, buttons beside the aim stick, army bar between */
+@media (orientation: landscape) {
+  body.touch #tbtns { right: 156px; bottom: 16px; grid-template-columns: repeat(2, 48px); }
+  body.touch #tbar { left: 156px; bottom: 10px; }
+  body.touch #bottom { bottom: 56px; }
+  body.touch #chat { left: 8px; bottom: 160px; }
+  body.touch #status { top: 34px; }
+  body.touch #quest { top: 40px; }
+}
+/* phone held upright: buttons above the aim stick, army bar and health above them */
+@media (orientation: portrait) {
+  body.touch #tbtns { right: 20px; bottom: 160px; grid-template-columns: repeat(3, 48px); }
+  body.touch #tbar { left: 8px; bottom: 270px; }
+  body.touch #bottom { bottom: 322px; }
+  body.touch #chat { left: 8px; bottom: 370px; }
+  body.touch #quest { top: 80px; }
+  body.touch #status { top: 140px; max-width: 94vw; }
+  body.touch #toasts { top: 230px; }
+}
+
+/* ------------------------------------------------ small screens */
+@media (max-width: 900px), (max-height: 560px) {
+  #resbar { max-width: calc(100vw - 150px); gap: 3px; }
+  .res { min-width: 0; padding: 3px 6px; font-size: 12px; }
+  .res .cap, .res .inc { display: none; }
+  #topright { width: 120px; }
+  #minimap { width: 110px; height: 110px; }
+  #lbmini, #region { display: none; }
+  #menu { top: 128px; max-height: calc(100vh - 140px); gap: 4px; }
+  #menu button { width: 38px; height: 38px; font-size: 17px; }
+  #panel { top: 4px; left: 4px; right: 4px; width: auto; max-height: calc(100vh - 8px); z-index: 13; }
+  #status { font-size: 12px; max-width: 92vw; }
+  .tgrid { grid-template-columns: 54px repeat(6, 1fr); }
+  .dtitle { font-size: 34px; }
+}
+#hud #status a { pointer-events: auto; cursor: pointer; }

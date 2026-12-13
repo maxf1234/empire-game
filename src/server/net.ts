@@ -18,7 +18,11 @@ import { usePotion, throwBomb } from './combat';
 import { buy, equip, switchWeapon, trade, placeBounty, give, forgeWeapon } from './shop';
 import { clanOp, clanInfo } from './clans';
 import { trainUnit, armyOrder, armyStance, formSquad, armyGroups, parseSel, chooseTech, armySize, soldiersOf } from './army';
-import { pactOp, diplomacyInfo } from './diplomacy';
+import { pactOp, diplomacyInfo, offerOp } from './diplomacy';
+import { relicOp, relicBonus } from './relics';
+import { questInfo } from './quests';
+import { eventMarkers, startEvent, EVENT_KINDS } from './events';
+import { spawnCastle } from './castles';
 
 import {
   Auth, BAD_WORDS, REQUIRE_VERIFY, hashPass, checkPass, newToken, normEmail, validEmail, nameError, passError,
@@ -91,7 +95,11 @@ export class Net {
   onClose(c: Conn) {
     this.conns.delete(c);
     if (c.acc) {
-      if (this.byAcc.get(c.acc.id) === c) this.byAcc.delete(c.acc.id);
+      if (this.byAcc.get(c.acc.id) === c) {
+        this.byAcc.delete(c.acc.id);
+        // start the "while you were away" log
+        c.acc.awayAt = Date.now(); c.acc.awayRes = { ...c.acc.res }; c.acc.awayLog = [];
+      }
       const p = this.w.players.get(c.acc.id);
       if (p && p.conn === c) {
         p.conn = null;
@@ -132,7 +140,7 @@ export class Net {
         const pass = String(msg.pass || '');
         if (!id || !pass) return fail('Enter your email (or lord name) and password');
         const acc = id.includes('@') ? w.byEmail.get(normEmail(id)) : w.byName.get(id.toLowerCase().replace(/\s+/g, ' '));
-        if (!acc || acc.bot) {
+        if (!acc || acc.bot || acc.npc) {
           await hashPass(pass, 'timing-equalizer');   // don't reveal which accounts exist through timing
           return fail('No lord found with those details');
         }
@@ -312,6 +320,21 @@ export class Net {
     this.sendMe(c);
     this.sendLeaderboard(c);
     this.sendMinimap(c);
+    this.sendAway(c, acc);
+  }
+
+  /** What happened while they were gone. */
+  sendAway(c: Conn, acc: Account) {
+    const at = acc.awayAt;
+    acc.awayAt = 0;
+    if (!at || !acc.awayRes) return;
+    const secs = Math.round((Date.now() - at) / 1000);
+    const gain: Record<string, number> = {};
+    for (const k of RES) gain[k] = Math.round(acc.res[k] - (acc.awayRes[k] || 0));
+    const log = (acc.awayLog || []).map(([, text, n]) => (n > 1 ? `${text} (×${n})` : text));
+    acc.awayLog = []; acc.awayRes = undefined;
+    if (secs < 90) return;
+    this.send(c, { t: 'away', secs, gain, log });
   }
 
   handle(c: Conn, msg: any) {
@@ -376,7 +399,26 @@ export class Net {
         else if (msg.item === 'bomb') { const x = num(msg.x), y = num(msg.y); if (!Number.isNaN(x + y)) throwBomb(w, p, x, y); }
         return;
       case 'chat': return this.chat(c, acc, msg);
-      case 'clan': this.err(c, clanOp(w, acc, String(msg.op), msg.name, msg.tag)); this.sendMe(c); return;
+      case 'clan': this.err(c, clanOp(w, acc, String(msg.op), msg.name, msg.tag, { res: msg.res, amount: msg.amount })); this.sendMe(c); return;
+      case 'relic': this.err(c, relicOp(w, acc, String(msg.op), num(msg.id))); this.sendMe(c); return;
+      case 'offer': this.err(c, offerOp(w, acc, msg)); this.sendMe(c); return;
+      case 'look': {
+        const x = num(msg.x), y = num(msg.y), lim = w.R * TILE;
+        if (Number.isNaN(x + y)) return;
+        c.look = { x: Math.max(-lim, Math.min(lim, x)), y: Math.max(-lim, Math.min(lim, y)), until: w.time + 4 };
+        return;
+      }
+      case 'mark': {
+        const x = num(msg.x), y = num(msg.y);
+        if (Number.isNaN(x + y) || w.time < acc.rt.markReady) return;
+        acc.rt.markReady = w.time + 2;
+        const to = new Set<number>([acc.id]);
+        if (acc.clan) for (const id of w.clans.get(acc.clan)?.members || []) to.add(id);
+        for (const pc of w.pacts.values()) { if (pc.a === acc.id) to.add(pc.b); else if (pc.b === acc.id) to.add(pc.a); }
+        const m = { t: 'alert', kind: 'ping', x: Math.round(x), y: Math.round(y), text: `📍 ${acc.name} marked a spot on the map`, from: acc.name };
+        for (const id of to) w.sendTo(id, m);
+        return;
+      }
       case 'trade': this.err(c, trade(w, acc, String(msg.res), num(msg.amount), msg.dir === 'buy' ? 'buy' : 'sell')); this.sendMe(c); return;
       case 'bounty': return this.err(c, placeBounty(w, acc, String(msg.name), num(msg.amount)));
       case 'give': return this.err(c, give(w, acc, String(msg.name), String(msg.res), num(msg.amount)));
@@ -432,6 +474,12 @@ export class Net {
         }
         if (sub === 'xp') { const t = w.byName.get(String(parts[3] || '').toLowerCase()); if (t) { w.addXp(t, Number(parts[4]) || 0); return reply('Done.'); } }
         if (sub === 'say') { w.system(`📜 ${parts.slice(3).join(' ')}`); return; }
+        if (sub === 'event') {
+          const k = parts[3] as typeof EVENT_KINDS[number];
+          if (!EVENT_KINDS.includes(k)) return reply(`admin event ${EVENT_KINDS.join('|')}`);
+          return reply(startEvent(w, k) ? 'Event started.' : 'Could not find a spot.');
+        }
+        if (sub === 'castle') return reply(spawnCastle(w, Number(parts[3]) || undefined) ? 'Stronghold raised.' : 'No room for a stronghold.');
         if (sub === 'reset') {
           const mode = parts[3];
           if (mode === 'cancel') {
@@ -456,7 +504,7 @@ export class Net {
           console.log(`[admin] ${acc.name} scheduled a reset (${mode})`);
           return reply('Reset scheduled in 30s. A backup of the current save is kept next to it.');
         }
-        return reply('admin: give <name> <res> <amt> | xp <name> <amt> | say <text> | reset world|all [confirm] | reset cancel');
+        return reply('admin: give <name> <res> <amt> | xp <name> <amt> | say <text> | event dragon|convoy|meteor | castle [1-3] | reset world|all [confirm] | reset cancel');
       }
     }
     reply('Unknown command. Try /help');
@@ -493,7 +541,11 @@ export class Net {
     if (!me) return;
     const ext = me.eagleUntil > t ? 1.35 : 1;
     const hw = VIEW_HALF_W * ext, hh = VIEW_HALF_H * ext;
-    const x0 = me.x - hw, x1 = me.x + hw, y0 = me.y - hh, y1 = me.y + hh;
+    // while the camera peeks at an alert or event, send that area instead (fog of war still applies)
+    const peek = c.look && c.look.until > t ? c.look : null;
+    if (c.look && !peek) c.look = undefined;
+    const cx = peek ? peek.x : me.x, cy = peek ? peek.y : me.y;
+    const x0 = cx - hw, x1 = cx + hw, y0 = cy - hh, y1 = cy + hh;
     const infos: PlayerInfo[] = [];
     const need = (id: number) => {
       const a = w.accounts.get(id);
@@ -502,7 +554,7 @@ export class Net {
     };
     const ps: number[][] = [];
     const visible = w.pHash.queryRect(x0, y0, x1, y1);
-    if (!me.alive) visible.push(me);
+    if (!me.alive || (peek && !visible.includes(me))) visible.push(me);
     const vis = w.visionOf(acc.id);
     const fogged = (owner: number, x: number, y: number) => !w.friendly(acc.id, owner) && !w.canSee(acc.id, x, y, vis);
     for (const q of visible) {
@@ -537,6 +589,7 @@ export class Net {
     if (w.tick % BUILDING_SNAPSHOT_EVERY === 0) {
       const bs: number[][] = [];
       for (const b of w.buildingsInRect(x0 - 200, y0 - 200, x1 + 200, y1 + 200)) {
+        if (peek && b.owner !== w.goblinId && fogged(b.owner, (b.tx + b.def.w / 2) * TILE, (b.ty + b.def.h / 2) * TILE)) continue;
         need(b.owner);
         let fl = 0;
         if (b.buildEnd) fl |= BF_CONSTRUCTING;
@@ -567,7 +620,7 @@ export class Net {
     for (const id of rt.bids) { const b = w.buildings.get(id); if (b) counts[b.type] = (counts[b.type] || 0) + 1; }
     const keep = rt.keep;
     const cls = CLASS_BY_ID[acc.cls], arm = ARMOR_BY_ID[acc.armor];
-    let spd = 1 + cls.speed + arm.speed;
+    let spd = (1 + cls.speed + arm.speed) * (1 + relicBonus(acc).spd);
     if (p) {
       if (p.hasteUntil > t) spd *= 1.3;
       if (p.slowUntil > t) spd *= 0.5;
@@ -595,6 +648,8 @@ export class Net {
       diplo: diplomacyInfo(w, acc),
       vis: rt.vis,
       caravans: [...w.footmen.values()].filter(f => f.owner === acc.id && f.utype === UNIT_CART).length,
+      quest: questInfo(w, acc), relics: acc.relics || [], relicEq: acc.relicEq || [],
+      tribute: Math.max(0, Math.round((acc.tributeUntil || 0) - t)),
     });
   }
 
@@ -609,7 +664,7 @@ export class Net {
     const keeps: number[][] = [];
     for (const k of w.claims) {
       const [cx, cy, r] = w.claimOf(k);
-      keeps.push([Math.round(cx * TILE), Math.round(cy * TILE), r, k.owner, k.type === 'keep' ? 0 : 1]);
+      keeps.push([Math.round(cx * TILE), Math.round(cy * TILE), r, k.owner, k.type === 'keep' ? 0 : k.type === 'goblinhall' ? 2 : 1, k.type === 'goblinhall' ? k.level : 0]);
     }
     const mine: number[][] = [];
     for (const id of acc.rt.bids) { const b = w.buildings.get(id); if (b) mine.push([b.tx, b.ty, b.def.w, b.def.h]); }
@@ -645,7 +700,7 @@ export class Net {
       const a = w.accounts.get(k.owner);
       if (a && c.knownInfo.get(a.id) !== a.rt.infoVer) { c.knownInfo.set(a.id, a.rt.infoVer); infos.push(this.playerInfo(a)); }
     }
-    this.send(c, { t: 'mini', keeps, mine, allies, crown, intel, tyrant, R: w.R, i: infos });
+    this.send(c, { t: 'mini', keeps, mine, allies, crown, intel, tyrant, R: w.R, i: infos, ev: eventMarkers(w) });
   }
 
   flush() {

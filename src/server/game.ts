@@ -6,7 +6,10 @@ import { updateMonsters, spawnTick } from './monsters';
 import { updateUnits } from './army';
 import { economyTick, rankingTick } from './economy';
 import { updateBots } from './bots';
-import { diplomacyTick } from './diplomacy';
+import { diplomacyTick, offersTick } from './diplomacy';
+import { eventTick } from './events';
+import { castleTick } from './castles';
+import { warTick } from './clans';
 
 /** Advance the world by one fixed tick. */
 export function step(w: World) {
@@ -20,6 +23,6 @@ export function step(w: World) {
   updateUnits(w);
   updateProjectiles(w);
   updateBuildings(w);
-  if (w.tick % 20 === 0) { economyTick(w); spawnTick(w); }
-  if (w.tick % 40 === 0 || w.tick === 1) { rankingTick(w); diplomacyTick(w); w.updateRadius(); }
+  if (w.tick % 20 === 0) { economyTick(w); spawnTick(w); eventTick(w); castleTick(w); offersTick(w); }
+  if (w.tick % 40 === 0 || w.tick === 1) { rankingTick(w); diplomacyTick(w); warTick(w); w.updateRadius(); }
 }

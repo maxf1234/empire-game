@@ -476,6 +476,46 @@ const P: Record<string, Painter> = {
   wall(ctx, W, H, lvl) {
     block(ctx, 0, 4, W, H - 4, 22 + lvl * 2, shade(STONE, 0.15), STONE);
   },
+  goblinhall(ctx, W, H, lvl, col) {
+    const wood = '#5a3d22', dark = '#3a2614', stone = '#6f6a5e';
+    shadowEllipse(ctx, W / 2 + 6, H - 6, W / 2 + 8, 16, 0.35);
+    // muddy yard
+    ctx.fillStyle = '#5b4a30'; ctx.beginPath(); ctx.ellipse(W / 2, H / 2 + 6, W / 2 - 2, H / 2 - 6, 0, 0, Math.PI * 2); ctx.fill();
+    // back palisade
+    for (let x = 4; x < W - 4; x += 6) {
+      const h = 22 + (x * 7 % 5);
+      ctx.fillStyle = x % 12 ? wood : shade(wood, -0.15); ctx.fillRect(x, 18 - h, 5, h);
+      ctx.beginPath(); ctx.moveTo(x, 18 - h); ctx.lineTo(x + 2.5, 12 - h); ctx.lineTo(x + 5, 18 - h); ctx.fill();
+    }
+    // the great hall: crooked stone base, timber walls, spiky roof
+    block(ctx, 16, 36, W - 32, 46, 30 + lvl * 4, shade(stone, 0.1), stone);
+    block(ctx, 20, 30, W - 40, 40, 22 + lvl * 4, shade(wood, 0.1), wood, 'plank');
+    const rh = 44 + lvl * 6, rx = 14, rw = W - 28, ry = 30 - 22 - lvl * 4;
+    ctx.fillStyle = '#4a3020';
+    ctx.beginPath(); ctx.moveTo(rx, ry + 8); ctx.lineTo(rx + rw / 2, ry - rh + 26); ctx.lineTo(rx + rw, ry + 8); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#2a1a0c'; ctx.lineWidth = 1;
+    for (let i = 1; i < 8; i++) { ctx.beginPath(); ctx.moveTo(rx + rw * i / 8, ry + 8); ctx.lineTo(rx + rw / 2, ry - rh + 26); ctx.stroke(); }
+    // horns on the ridge
+    ctx.fillStyle = '#e8dcc0';
+    ctx.beginPath(); ctx.moveTo(rx + rw / 2 - 4, ry - rh + 28); ctx.quadraticCurveTo(rx + rw / 2 - 18, ry - rh + 18, rx + rw / 2 - 14, ry - rh + 6); ctx.quadraticCurveTo(rx + rw / 2 - 10, ry - rh + 18, rx + rw / 2, ry - rh + 26); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(rx + rw / 2 + 4, ry - rh + 28); ctx.quadraticCurveTo(rx + rw / 2 + 18, ry - rh + 18, rx + rw / 2 + 14, ry - rh + 6); ctx.quadraticCurveTo(rx + rw / 2 + 10, ry - rh + 18, rx + rw / 2, ry - rh + 26); ctx.fill();
+    // skull over the door, glowing windows
+    door(ctx, W / 2 - 9, 70 - 22, 18, 22);
+    ctx.fillStyle = '#efe6cf'; ctx.beginPath(); ctx.arc(W / 2, 70 - 30, 6, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#1a1008'; ctx.fillRect(W / 2 - 3.5, 70 - 32, 2.5, 2.5); ctx.fillRect(W / 2 + 1, 70 - 32, 2.5, 2.5);
+    ctx.fillStyle = '#ff7a20'; ctx.fillRect(28, 52, 5, 6); ctx.fillRect(W - 33, 52, 5, 6);
+    // front palisade with gate gap and spikes
+    for (let x = 2; x < W - 2; x += 6) {
+      if (Math.abs(x + 2.5 - W / 2) < 14) continue;
+      const h = 18 + (x * 3 % 4);
+      ctx.fillStyle = x % 12 ? wood : dark; ctx.fillRect(x, H - 2 - h, 5, h);
+      ctx.beginPath(); ctx.moveTo(x, H - 2 - h); ctx.lineTo(x + 2.5, H - 8 - h); ctx.lineTo(x + 5, H - 2 - h); ctx.fill();
+    }
+    // war banners
+    banner(ctx, 10, 20, '#8a1c1c', 0, 22); banner(ctx, W - 22, 20, '#8a1c1c', 0, 22);
+    ctx.fillStyle = col; ctx.globalAlpha = 0.4; ctx.fillRect(W / 2 - 14, H - 12, 28, 3); ctx.globalAlpha = 1;
+    levelPips(ctx, W - 6, H - 4, lvl);
+  },
   gate(ctx, W, H, lvl, col) {
     block(ctx, 0, 4, W, H - 4, 24 + lvl * 2, shade(STONE, 0.15), STONE);
     ctx.fillStyle = '#5a3a1c';
@@ -627,7 +667,7 @@ export function treeSprite(kind: number): HTMLCanvasElement {
 }
 
 // ------------------------------------------------------------------ characters
-const SKIN = ['#f1c27d', '#e0ac69', '#c68642', '#8d5524', '#ffdbac'];
+const SKIN = ['#f1c27d', '#e0ac69', '#c68642', '#8d5524', '#ffdbac', '#7fae4a'];
 
 export interface CharOpts {
   color: string; armor: number; cls: string; weapon: number; swing: number; walk: number; moving: boolean;
@@ -922,6 +962,66 @@ export function drawMonster(ctx: CanvasRenderingContext2D, type: number, x: numb
       ctx.save(); ctx.translate(Math.cos(a) * 18, Math.sin(a) * 12 + bob); ctx.rotate(a + sw);
       ctx.fillStyle = '#5a3a1c'; ctx.fillRect(0, -3, 30, 6); ctx.beginPath(); ctx.ellipse(30, 0, 8, 7, 0, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
+      break;
+    }
+    case 6: // goblin raider
+      ctx.restore();
+      drawCharacter(ctx, x, y, a, { color: '#4f6b2a', armor: 0, cls: 'bandit', weapon: 3, swing, walk, moving: true, hood: '#3a3a2a', skin: 5, scale: 0.85 });
+      return;
+    case 7: { // ember dragon
+      const flap = Math.sin(walk * 5 + performance.now() / 160);
+      ctx.translate(0, -26);
+      shadowEllipse(ctx, 6, 58, 46, 14, 0.25);
+      ctx.rotate(a);
+      const body = '#a3261c', belly = '#e8a040', wing = '#6e1a14';
+      for (const side of [-1, 1]) {
+        ctx.fillStyle = wing;
+        ctx.beginPath(); ctx.moveTo(4, side * 8);
+        ctx.quadraticCurveTo(-8, side * (40 + flap * 14), -30, side * (58 + flap * 18));
+        ctx.lineTo(-22, side * (30 + flap * 8)); ctx.lineTo(-34, side * (34 + flap * 10)); ctx.lineTo(-20, side * 12); ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.lineWidth = 1.5; ctx.stroke();
+      }
+      ctx.strokeStyle = body; ctx.lineWidth = 9; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(-22, 0); ctx.quadraticCurveTo(-46, Math.sin(walk * 3) * 10, -62, Math.sin(walk * 3 + 1) * 14); ctx.stroke();
+      ctx.lineCap = 'butt';
+      ctx.fillStyle = body; ctx.beginPath(); ctx.ellipse(-4, 0, 26, 15, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = belly; ctx.beginPath(); ctx.ellipse(-2, 0, 17, 7, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = body; ctx.beginPath(); ctx.ellipse(26, 0, 13, 9, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#2a0a06'; ctx.beginPath(); ctx.moveTo(22, -7); ctx.lineTo(14, -15); ctx.lineTo(24, -9); ctx.moveTo(22, 7); ctx.lineTo(14, 15); ctx.lineTo(24, 9); ctx.fill();
+      ctx.fillStyle = '#ffd040'; ctx.fillRect(29, -5, 3, 3); ctx.fillRect(29, 2, 3, 3);
+      if (swing >= 0 && swing < 0.5) {
+        const g = ctx.createRadialGradient(42, 0, 1, 42, 0, 16);
+        g.addColorStop(0, 'rgba(255,240,150,0.95)'); g.addColorStop(1, 'rgba(255,90,20,0)');
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(42, 0, 16, 0, Math.PI * 2); ctx.fill();
+      }
+      break;
+    }
+    case 8: { // merchant convoy: a big wagon with chests and a lantern
+      shadowEllipse(ctx, 2, 16, 30, 9, 0.32);
+      ctx.rotate(a);
+      ctx.fillStyle = '#6b4a2a'; ctx.fillRect(-24, -14, 48, 28);
+      planks(ctx, -24, -14, 48, 28, '#6b4a2a', false);
+      ctx.fillStyle = '#d9c9a0'; ctx.beginPath(); ctx.ellipse(-4, 0, 20, 15, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#a89870'; ctx.lineWidth = 1; for (let i = -16; i <= 8; i += 6) { ctx.beginPath(); ctx.moveTo(i, -14); ctx.lineTo(i, 14); ctx.stroke(); }
+      ctx.fillStyle = '#d4a017'; ctx.fillRect(14, -8, 9, 7); ctx.fillRect(14, 2, 9, 7);
+      ctx.fillStyle = '#7a4a1a'; for (const wy of [-16, 14]) for (const wx of [-16, 14]) { ctx.beginPath(); ctx.ellipse(wx, wy, 6, 2.5, 0, 0, Math.PI * 2); ctx.fill(); }
+      ctx.fillStyle = '#8a6a4a'; ctx.beginPath(); ctx.ellipse(34, -6, 9, 4, 0, 0, Math.PI * 2); ctx.ellipse(34, 6, 9, 4, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ffe080'; ctx.beginPath(); ctx.arc(24, 0, 2.5, 0, Math.PI * 2); ctx.fill();
+      break;
+    }
+    case 9: { // fallen star
+      const pulse = 0.6 + 0.4 * Math.sin(performance.now() / 300);
+      shadowEllipse(ctx, 0, 14, 28, 9, 0.35);
+      ctx.fillStyle = '#3a3346'; moundPath(ctx, 0, 6, 26, 14, 3); ctx.fill();
+      const g = ctx.createRadialGradient(0, -6, 2, 0, -6, 34);
+      g.addColorStop(0, `rgba(200,240,255,${0.7 * pulse})`); g.addColorStop(1, 'rgba(120,170,255,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, -6, 34, 0, Math.PI * 2); ctx.fill();
+      for (const [cx, cy, h, w2] of [[-10, 0, 24, 6], [2, -4, 34, 8], [12, 2, 20, 5], [-2, 6, 16, 5]] as [number, number, number, number][]) {
+        ctx.fillStyle = '#9fd8ff';
+        ctx.beginPath(); ctx.moveTo(cx - w2, cy); ctx.lineTo(cx, cy - h); ctx.lineTo(cx + w2, cy); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.6)';
+        ctx.beginPath(); ctx.moveTo(cx - w2 * 0.4, cy); ctx.lineTo(cx, cy - h); ctx.lineTo(cx, cy); ctx.closePath(); ctx.fill();
+      }
       break;
     }
     case 5: { // golem

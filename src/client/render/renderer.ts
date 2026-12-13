@@ -20,6 +20,8 @@ export interface ViewState {
   selected: number;
   hover: number;
   showTerritory: boolean;
+  camTarget?: { x: number; y: number } | null;   // look somewhere else for a moment (alerts)
+  marks?: { x: number; y: number; kind: string; age: number }[];  // alerts and pings to point at
 }
 
 type Drawable = { y: number; draw: () => void };
@@ -113,9 +115,10 @@ export class Renderer {
     st.rebuildOcc();
 
     // camera follows the player with a little lead toward the cursor
-    if (v.me) {
+    if (v.me || v.camTarget) {
       const lead = 0.12;
-      const tx = v.me.x + (v.mouseWorld.x - v.me.x) * lead, ty = v.me.y + (v.mouseWorld.y - v.me.y) * lead;
+      const tx = v.camTarget ? v.camTarget.x : v.me!.x + (v.mouseWorld.x - v.me!.x) * lead;
+      const ty = v.camTarget ? v.camTarget.y : v.me!.y + (v.mouseWorld.y - v.me!.y) * lead;
       const k = 1 - Math.pow(0.0005, dt);
       this.cam.x += (tx - this.cam.x) * k;
       this.cam.y += (ty - this.cam.y) * k;
@@ -179,7 +182,13 @@ export class Renderer {
       if (moved > 0.5) this.dust(s.x, s.y + mr * 0.5, rain);
       drawables.push({ y: s.y, draw: () => {
         drawMonster(ctx, m.type, s.x, s.y, s.a, m.walk, rt - m.swingStart, this.night);
-        if (m.hp < 100) this.hpBar(ctx, s.x, s.y - (MONSTERS[m.type].r + 16), 30, m.hp / 100, '#e04040');
+        const md = MONSTERS[m.type];
+        if (md.boss) {
+          const by = s.y - md.r - (md.fly ? 52 : 22);
+          this.hpBar(ctx, s.x, by, 90, m.hp / 100, '#ff5030');
+          ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.8)'; ctx.fillStyle = '#ffd27a';
+          ctx.strokeText(md.name, s.x, by - 7); ctx.fillText(md.name, s.x, by - 7);
+        } else if (m.hp < 100) this.hpBar(ctx, s.x, s.y - (md.r + 16), 30, m.hp / 100, m.type === 6 ? '#8fd040' : '#e04040');
       } });
     }
     for (const f of st.footmen.values()) {
@@ -263,8 +272,51 @@ export class Renderer {
     this.drawBuildingOverlays(ctx, v);
     fx.drawTexts(ctx);
     this.drawWorldEdge(ctx);
+    if (v.marks?.length) this.drawMarksWorld(ctx, v.marks);
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     this.drawVignette(ctx);
+    if (v.marks?.length) this.drawMarkArrows(ctx, v.marks);
+  }
+
+  // ------------------------------------------------------------------ alerts & pings
+  markColor(kind: string) {
+    return kind === 'ping' ? '#5fd3ff' : kind === 'event' ? '#ffb030' : kind === 'cart' ? '#ffd24a' : '#ff4a3a';
+  }
+  drawMarksWorld(ctx: CanvasRenderingContext2D, marks: NonNullable<ViewState['marks']>) {
+    for (const m of marks) {
+      const col = this.markColor(m.kind);
+      for (let i = 0; i < 2; i++) {
+        const p = ((m.age * 0.9 + i * 0.5) % 1);
+        ctx.strokeStyle = col; ctx.globalAlpha = (1 - p) * 0.9; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(m.x, m.y, 14 + p * 70, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      if (m.kind === 'ping') {
+        ctx.fillStyle = col;
+        ctx.beginPath(); ctx.moveTo(m.x, m.y); ctx.lineTo(m.x - 9, m.y - 20); ctx.arc(m.x, m.y - 24, 10, Math.PI * 0.85, Math.PI * 0.15); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(m.x, m.y - 24, 4, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+  }
+  /** Arrows on the screen edge pointing at alerts that are out of view. */
+  drawMarkArrows(ctx: CanvasRenderingContext2D, marks: NonNullable<ViewState['marks']>) {
+    const W = this.W, H = this.H, pad = 46;
+    for (const m of marks) {
+      const s = this.worldToScreen(m.x, m.y);
+      if (s.x > 0 && s.x < W && s.y > 0 && s.y < H) continue;
+      const dx = s.x - W / 2, dy = s.y - H / 2;
+      const k = Math.min((W / 2 - pad) / Math.abs(dx || 1e-6), (H / 2 - pad) / Math.abs(dy || 1e-6));
+      const x = W / 2 + dx * k, y = H / 2 + dy * k, a = Math.atan2(dy, dx);
+      const pulse = 1 + 0.15 * Math.sin(m.age * 8);
+      ctx.save(); ctx.translate(x, y); ctx.rotate(a); ctx.scale(pulse, pulse);
+      ctx.fillStyle = this.markColor(m.kind); ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(18, 0); ctx.lineTo(-10, -12); ctx.lineTo(-4, 0); ctx.lineTo(-10, 12); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.restore();
+      const dist = Math.round(Math.hypot(m.x - this.cam.x, m.y - this.cam.y) / 32);
+      ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#fff'; ctx.strokeStyle = 'rgba(0,0,0,0.8)'; ctx.lineWidth = 3;
+      const tx = x - Math.cos(a) * 26, ty = y - Math.sin(a) * 26 + 4;
+      ctx.strokeText(`${dist}`, tx, ty); ctx.fillText(`${dist}`, tx, ty);
+    }
   }
 
   // ------------------------------------------------------------------ world pieces

@@ -2,7 +2,7 @@ import { promises as fs, existsSync, readFileSync } from 'fs';
 import path from 'path';
 import { World, newRuntime } from './world';
 import { BUILDING_BY_ID, emptyRes, RES } from '../shared/defs';
-import type { Account, Building, Clan, Footman } from './types';
+import type { Account, Building, Clan, Footman, ClanWar, TradeOffer } from './types';
 
 const SAVE_VERSION = 1;
 
@@ -26,7 +26,7 @@ export function serialize(w: World): string {
   const clans = [...w.clans.values()];
   return JSON.stringify({
     v: SAVE_VERSION, savedAt: Date.now(), seed: w.seed, time: w.time, nextId: w.nextId, R: w.R, revoltReadyAt: w.revoltReadyAt,
-    accounts, buildings, clans, units, pacts,
+    accounts, buildings, clans, units, pacts, wars: w.wars, offers: [...w.offers.values()], castleNextAt: w.castleNextAt,
   });
 }
 
@@ -50,6 +50,9 @@ export function load(file: string): World | null {
     acc.mats = acc.mats && typeof acc.mats === 'object' ? acc.mats : {};
     acc.techs = Array.isArray(acc.techs) ? [0, 1, 2, 3].map(i => acc.techs[i] || null) : [null, null, null, null];
     acc.googleSub = typeof acc.googleSub === 'string' ? acc.googleSub : '';
+    acc.relics = Array.isArray(acc.relics) ? acc.relics.filter(r => r && Array.isArray(r.aff)) : [];
+    acc.relicEq = Array.isArray(acc.relicEq) ? acc.relicEq.filter(id => acc.relics!.some(r => r.id === id)) : [];
+    if (acc.awayRes) { const ar = emptyRes(); for (const k of RES) ar[k] = Number(acc.awayRes[k]) || 0; acc.awayRes = ar; }
     w.registerAccount(acc);
   }
   w.R = Math.max(data.R || 0, w.R);
@@ -77,6 +80,10 @@ export function load(file: string): World | null {
     if (!w.accounts.has(u.owner)) continue;
     w.footmen.set(u.id, { ...u, squad: u.squad ?? 0, stance: u.stance ?? 'aggressive', angle: 0, targetKind: '', target: 0, attackReady: 0, nextThink: 0, slowUntil: 0, swingT: -10 });
   }
+  for (const war of (data.wars || []) as ClanWar[]) if (w.clans.has(war.a) && w.clans.has(war.b)) w.wars.push(war);
+  for (const o of (data.offers || []) as TradeOffer[]) if (w.accounts.has(o.from) && w.accounts.has(o.to)) w.offers.set(o.id, o);
+  w.castleNextAt = Number(data.castleNextAt) || 0;
+  for (const a of w.accounts.values()) if (a.npc) w.goblinId = a.id;
   for (const pc of (data.pacts || []) as { a: number; b: number; since: number; breakAt: number }[]) {
     if (w.accounts.has(pc.a) && w.accounts.has(pc.b)) w.pacts.set(w.pactKey(pc.a, pc.b), pc);
   }

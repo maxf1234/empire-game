@@ -1,6 +1,6 @@
 // Client-side mirror of the world: interpolation buffers, buildings, infos, private state.
 import { TerrainMap, TILE_INFO } from '../shared/terrain';
-import { BUILDINGS, BuildingDef, PROJ_TYPES, MONSTERS } from '../shared/defs';
+import { BUILDINGS, BuildingDef, PROJ_TYPES, MONSTERS, Relic } from '../shared/defs';
 import { TILE, VIEW_HALF_W, VIEW_HALF_H } from '../shared/constants';
 import type { PlayerInfo, LeaderEntry } from '../shared/protocol';
 
@@ -69,12 +69,22 @@ export interface MeState {
   mats: Record<string, number>; techs: (string | null)[];
   army: { units: number; queued: number; cap: number; order: string; groups: (number | string)[][] };
   barracks: { id: number; q: string[]; left: number }[];
-  diplo: { pacts: { id: number; name: string; breakIn: number; since: number }[]; offers: { id: number; name: string }[] };
+  diplo: {
+    pacts: { id: number; name: string; breakIn: number; since: number }[]; offers: { id: number; name: string }[];
+    allies?: { id: number; name: string; online: boolean }[]; tradeIn?: TradeView[]; tradeOut?: TradeView[];
+  };
   vis: number[][]; caravans: number;
+  quest: { i: number; n: number; text: string; hint: string; cur: number; goal: number; reward: string } | null;
+  relics: Relic[]; relicEq: number[]; tribute: number;
+  clanBank: Record<string, number> | null; clanLog: string[];
+  clanWar: { vs: string; vsName: string; us: number; them: number; startIn: number; left: number } | null;
+  clanList: { tag: string; name: string; n: number }[];
 }
+export interface TradeView { id: number; from: string; to: string; give: Record<string, number>; want: Record<string, number>; left: number }
 
 export interface MiniState {
   keeps: number[][]; mine: number[][]; allies: number[][]; crown: number[] | null; intel: number[][]; tyrant: number[][] | null; R: number;
+  ev?: number[][];   // world events [x, y, kind, secondsLeft]
 }
 
 export interface QueuedEvent { t: number; d: (number | string)[] }

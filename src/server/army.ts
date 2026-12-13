@@ -301,6 +301,7 @@ function updateCart(w: World, f: Footman) {
     // deliver
     for (const k of RES) acc.res[k] = Math.min(Math.max(acc.res[k], acc.rt.caps[k] || Infinity), acc.res[k] + (f.goods?.[k] || 0));
     w.footmen.delete(f.id);
+    w.awayNote(acc.id, 'cart', '📦 Caravans brought goods home');
     return;
   }
   const tt = w.terrain.tile(Math.floor(f.x / TILE), Math.floor(f.y / TILE));
@@ -321,8 +322,11 @@ export function cartDestroyed(w: World, f: Footman, src: Source) {
     w.ev(f.x, f.y - 20, [E.COIN, v]);
     w.toast(raider.id, `💰 You raided a caravan worth ${v}!`, 'good');
   }
-  if (owner) w.toast(owner.id, `🛒 A caravan worth ${v} was raided${raider ? ` by ${raider.name}` : ''}!`, 'bad');
-  if (owner) w.sendTo(owner.id, { t: 'alert', x: Math.round(f.x), y: Math.round(f.y) });
+  if (owner) {
+    const text = `🛒 A caravan worth ${v} was raided${raider ? ` by ${raider.name}` : ''}!`;
+    w.sendTo(owner.id, { t: 'alert', x: Math.round(f.x), y: Math.round(f.y), kind: 'cart', text });
+    w.awayNote(owner.id, 'raid', '🛒 Caravans were raided');
+  }
 }
 
 // ------------------------------------------------------------------ unit AI

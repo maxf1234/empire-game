@@ -214,3 +214,114 @@ test('caravans run only from outposts to the keep', async () => {
   assert.ok(!w.footmen.has(cart!.id), 'the caravan arrived');
   assert.ok(acc.res.food > food0, 'and delivered its goods');
 });
+
+test('tutorial quests advance and pay out', async () => {
+  const { w, acc } = setup();
+  const { questTick, questInfo } = await import('../src/server/quests');
+  acc.res.gold = 0; acc.level = 1;
+  questTick(w, acc);                       // keep exists → quest 0 done
+  assert.ok((acc.quest || 0) >= 1, 'first quest completes once a keep stands');
+  assert.ok(acc.res.gold >= 100, 'quest reward paid');
+  const info = questInfo(w, acc)!;
+  assert.strictEqual(info.text, 'Build a Farm');
+  const vet = w.createAccount('Veteran', 'x', 'x', '', 'knight', ''); vet.level = 12;
+  questTick(w, vet);
+  assert.strictEqual(questInfo(w, vet), null, 'veterans skip the tutorial');
+});
+
+test('relics drop, equip and change stats', async () => {
+  const { w, acc } = setup();
+  const { rollRelic, grantRelic, relicOp, relicBonus } = await import('../src/server/relics');
+  const r = rollRelic(w, 0, 3);
+  assert.strictEqual(r.rar, 3);
+  assert.strictEqual(r.aff.length, 4, 'legendary relics have four bonuses');
+  r.aff = [['hp', 50], ['dmg', 0.1]];
+  grantRelic(w, acc, r);
+  const before = w.maxHp(acc);
+  assert.strictEqual(relicOp(w, acc, 'equip', r.id), null);
+  assert.strictEqual(w.maxHp(acc), before + 50);
+  assert.ok(Math.abs(relicBonus(acc).dmg - 0.1) < 1e-9);
+  const gold = acc.res.gold;
+  assert.strictEqual(relicOp(w, acc, 'salvage', r.id), null);
+  assert.ok(acc.res.gold > gold, 'salvage pays');
+  assert.strictEqual(w.maxHp(acc), before);
+});
+
+test('goblin strongholds rise, defend and fall with a reward', async () => {
+  const { w, acc } = setup();
+  const { spawnCastle, goblinHalls, castleTick } = await import('../src/server/castles');
+  const { destroyBuilding } = await import('../src/server/buildings');
+  const hall = spawnCastle(w, 2)!;
+  assert.ok(hall, 'a stronghold found room');
+  const g = w.accounts.get(hall.owner)!;
+  assert.ok(g.npc, 'owned by the goblin horde');
+  const towers = [...g.rt.bids].map(id => w.buildings.get(id)!).filter(b => b.def.turret && b.type !== 'goblinhall');
+  assert.ok(towers.length >= 4, 'has towers');
+  castleTick(w);
+  assert.ok([...w.monsters.values()].some(m => m.castle === hall.id), 'garrison spawns');
+  // nobody can build on goblin land
+  assert.ok(w.inHostileTerritory(hall.tx, hall.ty, acc.id));
+  economyTick(w);
+  const { rankingTick } = await import('../src/server/economy');
+  rankingTick(w);
+  assert.ok(!w.leaderboard.some(e => e.id === g.id), 'goblins are not on the leaderboard');
+  const gold = acc.res.gold = 0;
+  destroyBuilding(w, hall, { kind: 'p', acc: acc.id, id: acc.id });
+  assert.ok(acc.res.gold > gold + 500, 'hoard paid');
+  assert.ok((acc.tributeUntil || 0) > w.time, 'tribute granted');
+  assert.ok((acc.relics || []).length >= 1, 'relic granted');
+  assert.ok(!goblinHalls(w).includes(hall));
+  assert.ok(![...w.monsters.values()].some(m => m.castle === hall.id), 'garrison gone');
+});
+
+test('world events start and bosses share their loot', async () => {
+  const { w, acc } = setup();
+  const { startEvent } = await import('../src/server/events');
+  const { hurtMonster } = await import('../src/server/combat');
+  const other = w.createAccount('Helper', 'x', 'x', '', 'knight', '');
+  const ev = startEvent(w, 'convoy')!;
+  assert.ok(ev && w.wevents.length === 1);
+  const m = w.monsters.get(ev.mid)!;
+  assert.ok(m.def.boss && m.persist);
+  acc.res.gold = 0; other.res.gold = 0;
+  hurtMonster(w, m, m.hp * 0.7, { kind: 'p', acc: acc.id, id: acc.id });
+  hurtMonster(w, m, m.hp + 1, { kind: 'p', acc: other.id, id: other.id });
+  assert.ok(!w.monsters.has(m.id));
+  assert.ok(acc.res.gold > other.res.gold && other.res.gold > 0, 'loot shared by damage');
+  assert.strictEqual(w.wevents.length, 0, 'event over');
+  assert.ok(![...w.monsters.values()].some(x => x.event === ev.id), 'guards leave');
+});
+
+test('clan treasury, wars and ally trading', async () => {
+  const { w, acc } = setup();
+  const { clanOp, warScore, warTick } = await import('../src/server/clans');
+  const { offerOp } = await import('../src/server/diplomacy');
+  const b = w.createAccount('Mate', 'x', 'x', '', 'knight', ''); rich(b);
+  const e = w.createAccount('Foe', 'x', 'x', '', 'knight', ''); rich(e);
+  assert.strictEqual(clanOp(w, acc, 'create', 'Lions', 'LION'), null);
+  assert.strictEqual(clanOp(w, acc, 'invite', 'Mate'), null);
+  assert.strictEqual(clanOp(w, b, 'accept', '', 'LION'), null);
+  assert.strictEqual(clanOp(w, e, 'create', 'Wolves', 'WOLF'), null);
+  assert.strictEqual(clanOp(w, b, 'deposit', '', '', { res: 'wood', amount: 500 }), null);
+  assert.strictEqual(w.clans.get('LION')!.bank!.wood, 500);
+  assert.ok(clanOp(w, b, 'withdraw', '', '', { res: 'wood', amount: 10 }), 'only the leader withdraws');
+  assert.strictEqual(clanOp(w, acc, 'withdraw', 'Mate', '', { res: 'wood', amount: 100 }), null);
+  // trade between clanmates, with escrow
+  const w0 = acc.res.wood, s0 = b.res.stone;
+  assert.strictEqual(offerOp(w, acc, { op: 'make', to: 'Mate', give: { wood: 50 }, want: { stone: 20 } }), null);
+  assert.strictEqual(acc.res.wood, w0 - 50, 'escrowed');
+  const o = [...w.offers.values()][0];
+  assert.strictEqual(offerOp(w, b, { op: 'accept', id: o.id }), null);
+  assert.strictEqual(b.res.stone, s0 - 20);
+  assert.ok(offerOp(w, acc, { op: 'make', to: 'Foe', give: { wood: 1 } }), 'no trading with non-allies');
+  // war
+  e.res.gold = 0;
+  assert.strictEqual(clanOp(w, acc, 'war', '', 'WOLF'), null);
+  w.time += 61;
+  warScore(w, acc.id, e.id, 5);
+  w.clans.get('WOLF')!.bank = { gold: 1000, wood: 0, stone: 0, food: 0, iron: 0, crystal: 0 };
+  w.time += 1800;
+  warTick(w);
+  assert.strictEqual(w.wars.length, 0);
+  assert.ok(w.clans.get('LION')!.bank!.gold >= 1200, 'winner takes 20% plus the prize');
+});

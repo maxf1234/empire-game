@@ -8,6 +8,9 @@ import { REGION_TYPES, regionTypeAt } from '../shared/terrain';
 import { mods, outpostHub, stockGoods } from './army';
 import type { World } from './world';
 import type { Account } from './types';
+import { relicBonus } from './relics';
+import { TRIBUTE_BONUS } from './castles';
+import { questTick } from './quests';
 
 /** Global pace of the economy (production and upkeep). 1 = fast; default 0.5 for a slower, more strategic pace. */
 export const ECONOMY_SPEED = Math.max(0.05, Math.min(10, Number(process.env.ECONOMY_SPEED) || 0.5));
@@ -56,6 +59,7 @@ export function economyTick(w: World) {
   }
   for (const acc of w.accounts.values()) {
     const rt = acc.rt;
+    if (acc.npc) { rt.vis = []; rt.eff = 1; continue; }
     const m = mods(acc);
     const caps = { ...BASE_CAPS };
     const income = emptyRes();
@@ -92,6 +96,8 @@ export function economyTick(w: World) {
 
     let mult = (1 + CLASS_BY_ID[acc.cls].income) * wealthDamping(rt.nw) * ECONOMY_SPEED * m.all * (acc.bot ? BOT_PACE : 1);
     if (w.revolt && w.revolt.target === acc.id) mult *= 0.75;
+    if ((acc.tributeUntil || 0) > t) mult *= 1 + TRIBUTE_BONUS;
+    const goldRelic = 1 + relicBonus(acc).gold;
     const direct = emptyRes();
     for (const id of rt.bids) {
       const b = w.buildings.get(id);
@@ -105,7 +111,7 @@ export function economyTick(w: World) {
       for (const k of RES) {
         if (!prod[k]) continue;
         let v = prod[k]! * f * (reg.prod[k] || 1);
-        if (k === 'gold') v *= m.gold;
+        if (k === 'gold') v *= m.gold * goldRelic;
         if (k === 'crystal') v *= m.crystal;
         out[k] = v;
         income[k] += v;
@@ -170,6 +176,7 @@ export function economyTick(w: World) {
     rt.bldValue = bldValue;
     rt.nw = netWorthValue(acc.res) + 0.6 * bldValue;
     for (const k of RES) if (!Number.isFinite(acc.res[k])) acc.res[k] = 0;
+    if (!acc.bot && online) questTick(w, acc);
   }
 
   // building regeneration, footmen starvation cleanup
@@ -194,7 +201,7 @@ export function economyTick(w: World) {
 
 export function rankingTick(w: World) {
   const t = w.time;
-  const arr = [...w.accounts.values()].sort((a, b) => b.rt.nw - a.rt.nw);
+  const arr = [...w.accounts.values()].filter(a => !a.npc).sort((a, b) => b.rt.nw - a.rt.nw);
   const royal = [0.05, 0.03, 0.02];
   arr.forEach((a, i) => {
     a.rt.rank = i + 1;

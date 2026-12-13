@@ -45,6 +45,8 @@ export class Input {
   }
 
   on(key: string, fn: (e: KeyboardEvent) => void) { this.listeners.set(key, fn); }
+  /** Run a key's handler as if it was pressed (touch buttons). */
+  trigger(key: string) { this.listeners.get(key)?.(new KeyboardEvent('keydown', { key })); }
 
   moveBits(): number {
     if (this.typing()) return 0;

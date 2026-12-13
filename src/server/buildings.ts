@@ -10,6 +10,8 @@ import type { World } from './world';
 import type { Account, Building, Source, Player, Monster, Footman } from './types';
 import { explode, hurtPlayer, hurtMonster, hurtFootman, hurtBuilding, spawnProjectile, lob } from './combat';
 import { tickBarracks, mods } from './army';
+import { castleFallen } from './castles';
+import { warScore } from './clans';
 
 export function buildCostMult(acc: Account): number { return 1 - CLASS_BY_ID[acc.cls].buildCost; }
 
@@ -201,12 +203,15 @@ export function destroyBuilding(w: World, b: Building, src: Source | null) {
   const owner = w.accounts.get(b.owner);
   const attacker = src && src.acc && src.acc !== b.owner ? w.accounts.get(src.acc) : undefined;
   if (attacker && !collapsing) {
-    const plunder = Math.round(buildingValue(b.def, b.level) * 0.2);
+    const plunder = Math.round(buildingValue(b.def, b.level) * (b.def.npc ? 0.08 : 0.2));
     attacker.res.gold += plunder;
     attacker.destroyed++;
     w.addXp(attacker, 10 + plunder / 8);
     w.ev(cx, cy - 20, [E.COIN, plunder]);
+    if (owner) warScore(w, attacker.id, owner.id, b.type === 'keep' ? 15 : 2);
   }
+  if (owner && !collapsing && !owner.npc && b.type !== 'wall') w.awayNote(owner.id, 'lost:' + b.type, `🔥 Your ${b.def.name} was destroyed${attacker ? ` by ${attacker.name}` : ''}`);
+  if (b.type === 'goblinhall' && !collapsing) castleFallen(w, b, attacker);
   if (b.def.explode && !collapsing && src) {
     explode(w, cx, cy, b.def.explode.r, b.def.explode.dmg, 1, src, BOOM.SHRINE);
   }
@@ -247,7 +252,7 @@ function findTarget(w: World, owner: number, x: number, y: number, range: number
     const d = (f.x - x) ** 2 + (f.y - y) ** 2;
     if (d < bestD) { bestD = d; best = { k: 'f', e: f }; }
   }
-  if (!best) for (const m of w.mHash.query(x, y, range)) {
+  if (!best && !w.accounts.get(owner)?.npc) for (const m of w.mHash.query(x, y, range)) {
     if (exclude?.has(m.id)) continue;
     const d = (m.x - x) ** 2 + (m.y - y) ** 2;
     if (d < bestD) { bestD = d; best = { k: 'm', e: m }; }
