@@ -164,8 +164,8 @@ export class GameState {
     if (!id) return false;
     const b = this.buildings.get(id);
     if (!b) return false;
-    if (b.type === 'gate' && this.friendly(b.owner, this.myId)) return false;
-    return true;
+    if (b.type === 'gate') return !this.friendly(b.owner, this.myId);
+    return b.type === 'wall';   // buildings can be walked through; walls can't
   };
 
   applySnapshot(msg: any, onEvent: (e: QueuedEvent) => void) {

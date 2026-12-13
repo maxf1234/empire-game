@@ -118,8 +118,9 @@ export class World {
       const id = this.occ.get(this.tkey(tx, ty));
       if (!id) return false;
       const b = this.buildings.get(id)!;
-      if (b.type === 'gate' && this.friendly(b.owner, accId)) return false;
-      return true;
+      // lords and soldiers walk through buildings; only walls, and gates of others, stop them
+      if (b.type === 'gate') return !this.friendly(b.owner, accId);
+      return b.type === 'wall';
     };
   }
   monsterBlock = (tx: number, ty: number): boolean => {

@@ -325,3 +325,20 @@ test('clan treasury, wars and ally trading', async () => {
   assert.strictEqual(w.wars.length, 0);
   assert.ok(w.clans.get('LION')!.bank!.gold >= 1200, 'winner takes 20% plus the prize');
 });
+
+test('lords walk through buildings but not walls', () => {
+  const { w, acc, keep } = setup();
+  const foe = w.createAccount('Foe', 'x', 'x', '', 'knight', '');
+  const mine = w.blockFor(acc.id), theirs = w.blockFor(foe.id);
+  assert.strictEqual(mine(keep.tx + 1, keep.ty + 1), false, 'own keep is passable');
+  assert.strictEqual(theirs(keep.tx + 1, keep.ty + 1), false, 'other buildings are passable too');
+  rich(acc);
+  const ws = site(w, acc, 'wall', keep.tx, keep.ty, 3, 12)!;
+  assert.strictEqual(placeBuilding(w, acc, 'wall', ws[0], ws[1]), null);
+  assert.strictEqual(mine(ws[0], ws[1]), true, 'walls block their owner');
+  assert.strictEqual(theirs(ws[0], ws[1]), true, 'walls block others');
+  const gs = site(w, acc, 'gate', keep.tx, keep.ty, 3, 12)!;
+  assert.strictEqual(placeBuilding(w, acc, 'gate', gs[0], gs[1]), null);
+  assert.strictEqual(mine(gs[0], gs[1]), false, 'own gate opens');
+  assert.strictEqual(theirs(gs[0], gs[1]), true, 'enemy gate stays shut');
+});
