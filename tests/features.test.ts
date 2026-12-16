@@ -3,7 +3,7 @@ import assert from 'node:assert';
 import { World } from '../src/server/world';
 import { validatePlacement, placeBuilding } from '../src/server/buildings';
 import { forgeWeapon, buy } from '../src/server/shop';
-import { economyTick, offlineCatchup } from '../src/server/economy';
+import { economyTick } from '../src/server/economy';
 import { Auth, hashPass, checkPass, validEmail, passError } from '../src/server/auth';
 import { BUILDING_BY_ID, outpostRadius, keepRadius, WEAPON_BY_ID } from '../src/shared/defs';
 import { TILE } from '../src/shared/constants';
@@ -33,6 +33,9 @@ function setup() {
   assert.strictEqual(placeBuilding(w, acc, 'keep', ks[0], ks[1]), null);
   rich(acc);
   for (const b of w.buildings.values()) b.buildEnd = 0;
+  // the tester counts as logged in (empires only produce while their lord is online)
+  const online = w.online.bind(w);
+  w.online = (id: number) => id === acc.id || online(id);
   return { w, acc, keep: acc.rt.keep! };
 }
 
@@ -165,16 +168,15 @@ test('the keep trickles in resources the empire does not produce', () => {
   assert.ok(acc.res.crystal > before);
 });
 
-test('a sleeping server pays out offline production on wake-up, capped by storage', () => {
+test('an offline empire produces nothing and pays nothing', () => {
   const { w, acc } = setup();
-  for (const k of Object.keys(acc.res) as (keyof typeof acc.res)[]) acc.res[k] = 0;
+  for (const k of Object.keys(acc.res) as (keyof typeof acc.res)[]) acc.res[k] = 100;
   economyTick(w);
-  const before = acc.res.crystal;
-  assert.strictEqual(offlineCatchup(w, 30), 0, 'short gaps are ignored');
-  assert.strictEqual(offlineCatchup(w, 3600), 3600);
-  assert.ok(acc.res.crystal > before, 'crystal accumulated while asleep');
-  offlineCatchup(w, 1e9);
-  for (const k of Object.keys(acc.res) as (keyof typeof acc.res)[]) assert.ok(acc.res[k] <= acc.rt.caps[k] + 1e-6, `${k} stays within storage`);
+  assert.ok(acc.res.crystal > 100, 'online: the keep trickles crystal in');
+  w.online = () => false;
+  const before = { ...acc.res };
+  for (let i = 0; i < 50; i++) { w.time += 1; economyTick(w); }
+  for (const k of Object.keys(acc.res) as (keyof typeof acc.res)[]) assert.strictEqual(acc.res[k], before[k], `${k} unchanged while offline`);
 });
 
 test('caravans run only from outposts to the keep', async () => {
@@ -442,4 +444,30 @@ test("stewards from the Steward's Hall walk to work, follow priorities and can b
   // stewards are not soldiers
   const { soldiersOf } = await import('../src/server/army');
   assert.ok(!soldiersOf(w, acc.id).some(u => u.utype === UNIT_STEWARD));
+});
+
+test('travelling soldiers glide round walls and shores instead of snagging', async () => {
+  const { moveCircle, steerAround } = await import('../src/shared/physics');
+  type Det = ReturnType<typeof steerAround>[2];
+  const shapes: [string, (x: number, y: number) => boolean, [number, number], [number, number]][] = [
+    ['long wall', (x, y) => x === 10 && y >= -12 && y <= 12, [5, 0], [16, 0]],
+    ['L corner', (x, y) => (x === 10 && y >= -8 && y <= 2) || (y === 2 && x >= 4 && x <= 10), [7, -2], [15, 6]],
+    ['U-shaped bay', (x, y) => (x === 12 && y >= -6 && y <= 6) || ((y === -6 || y === 6) && x >= 4 && x <= 12), [9, 0.5], [18, 0]],
+    ['staircase shore', (x, y) => x + y >= 10 && x + y <= 11 && x > -5 && x < 20, [2, 2], [12, 12]],
+  ];
+  for (const [name, blk, s, g] of shapes) {
+    let x = (s[0] + 0.5) * TILE, y = (s[1] + 0.5) * TILE;
+    const gx = (g[0] + 0.5) * TILE, gy = (g[1] + 0.5) * TILE;
+    let det: Det, t = 0, ok = false;
+    for (let i = 0; i < 1200 && !ok; i++) {
+      t += 0.05;
+      const d = Math.hypot(gx - x, gy - y);
+      if (d < 8) { ok = true; break; }
+      let mx: number, my: number;
+      [mx, my, det] = steerAround(x, y, gx, gy, blk, det, t);
+      const st = Math.min(150 * 0.05, d);
+      [x, y] = moveCircle(x, y, 12, mx * st, my * st, blk);
+    }
+    assert.ok(ok, `got round the ${name}`);
+  }
 });

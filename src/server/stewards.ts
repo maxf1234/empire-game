@@ -6,7 +6,7 @@ import {
   BUILDING_BY_ID, UNITS, UNIT_BY_ID, UNIT_STEWARD, upgradeCost, RES, Cost,
   STEWARD_FOCI, STEWARD_JOBS, STEWARD_RESERVES, stewardHireCost, STEWARD_REHIRE, StewardFocus, StewardJob,
 } from '../shared/defs';
-import { moveCircle } from '../shared/physics';
+import { moveCircle, steerAround } from '../shared/physics';
 import type { World } from './world';
 import type { Account, Building, Footman, Steward } from './types';
 import { placeBuilding, upgradeBuilding, repairBuilding, repairCost, countType, buildCostMult } from './buildings';
@@ -271,8 +271,11 @@ function moveTo(w: World, f: Footman, x: number, y: number, fast = 1): number {
   const dx = x - f.x, dy = y - f.y, d = Math.hypot(dx, dy);
   if (d > 2) {
     const step = Math.min(f.speed * fast * (f.slowUntil > w.time ? 0.5 : 1) * DT, d);
-    [f.x, f.y] = moveCircle(f.x, f.y, 10, dx / d * step, dy / d * step, w.blockFor(f.owner));
-    f.angle = Math.atan2(dy, dx);
+    const block = w.blockFor(f.owner);
+    let mx: number, my: number;
+    [mx, my, f.det] = steerAround(f.x, f.y, x, y, block, f.det, w.time);
+    [f.x, f.y] = moveCircle(f.x, f.y, 10, mx * step, my * step, block);
+    f.angle = Math.atan2(my, mx);
   }
   return d;
 }

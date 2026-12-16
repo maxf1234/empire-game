@@ -1,3 +1,4 @@
+import type { Detour } from '../shared/physics';
 import type { StewardFocus, StewardJob } from '../shared/defs';
 import type { Res, BuildingDef, MonsterDef, ProjType, Relic, RelicStats } from '../shared/defs';
 import type { WebSocket } from 'ws';
@@ -208,6 +209,7 @@ export interface Footman {
   swingT: number;
   hurtAt?: number;       // when it last took damage (soldiers heal once out of combat)
   prev?: [UnitOrder, number, number];
+  det?: Detour;            // travelling round an obstacle (not saved)
   mgr?: number;          // stewards: id of the Steward record they embody  // the order to go back to after healing at base
 }
 

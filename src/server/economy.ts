@@ -28,26 +28,6 @@ export function wealthDamping(nw: number): number {
   return 1 / Math.sqrt(1 + nw / 60000);
 }
 
-/**
- * While the server was asleep (no players online) the world was paused. On wake-up, every empire
- * receives what it would have produced in that time — up to 12 hours, and never beyond its storage.
- * Call after one economyTick so incomes and storage caps are known.
- */
-export function offlineCatchup(w: World, secs: number): number {
-  secs = Math.min(Math.max(0, secs), 12 * 3600);
-  if (secs < 60) return 0;
-  for (const acc of w.accounts.values()) {
-    const rt = acc.rt;
-    for (const k of RES) {
-      const inc = rt.income[k] || 0;
-      if (!inc) continue;
-      const cap = Math.max(acc.res[k], rt.caps[k] ?? Infinity);
-      acc.res[k] = Math.max(0, Math.min(cap, acc.res[k] + inc * secs));
-    }
-  }
-  return secs;
-}
-
 export function economyTick(w: World) {
   const t = w.time;
   const unitPop = new Map<number, number>(), unitFood = new Map<number, number>();
@@ -98,6 +78,8 @@ export function economyTick(w: World) {
     if (w.revolt && w.revolt.target === acc.id) mult *= 0.75;
     if ((acc.tributeUntil || 0) > t) mult *= 1 + TRIBUTE_BONUS;
     const goldRelic = 1 + relicBonus(acc).gold;
+    // an empire only works while its lord is in the realm: offline, nothing is produced and nothing is spent
+    const online = acc.bot || w.online(acc.id);
     const direct = emptyRes();
     for (const id of rt.bids) {
       const b = w.buildings.get(id);
@@ -116,7 +98,7 @@ export function economyTick(w: World) {
         out[k] = v;
         income[k] += v;
       }
-      const hub = outpostHub(w, acc, b);
+      const hub = online ? outpostHub(w, acc, b) : null;
       if (hub) stockGoods(w, acc, hub, out);
       else for (const k of RES) direct[k] += out[k];
     }
@@ -128,14 +110,13 @@ export function economyTick(w: World) {
         if (v > 0) { direct[k] += v; income[k] += v; }
       }
     }
-    const online = w.players.has(acc.id);
     if (online) { direct.gold += ECONOMY_SPEED; income.gold += ECONOMY_SPEED; } // the steady trickle every citizen earns while present
 
     const upkeep = upkeepFor(nBld) * ECONOMY_SPEED * m.upkeep;
-    for (const k of RES) {
+    if (online) for (const k of RES) {
       if (direct[k] > 0 && acc.res[k] < caps[k]) acc.res[k] = Math.min(caps[k], acc.res[k] + direct[k]);
     }
-    acc.res.gold -= upkeep;
+    if (online) acc.res.gold -= upkeep;
     if (acc.res.gold < 0) {
       acc.res.gold = 0;
       // disrepair: buildings crumble when upkeep can't be paid
@@ -150,7 +131,7 @@ export function economyTick(w: World) {
     }
     const food = unitFood.get(acc.id) || 0;
     rt.footmen = soldiers;
-    if (food) {
+    if (food && online) {
       acc.res.food -= food;
       if (acc.res.food < 0) {
         acc.res.food = 0;

@@ -136,6 +136,7 @@ The button then appears on the sign-in and sign-up screens. The server verifies 
   * Towers defend territory automatically.
 * **Armies:** Barracks train Spearmen, Archers, Knights and Battering Rams. Each needs population and food upkeep.
   * **Healing:** in the field, soldiers start healing 30 seconds after their last hit, at 0.3% of their health per second (about 5 minutes for a full heal). Within 4 tiles of their own Keep or a finished Barracks, healing starts 5 seconds after the last hit at 5% per second (about 20 seconds for a full heal).
+  * **Getting around:** when soldiers, caravans and stewards are travelling (following you, going home, escorting, heading to heal), they steer round invisible rounded bubbles around deep water, walls and enemy gates, so they glide along shores instead of snagging on corners. When they're chasing an enemy they move straight at it.
   * The **🏥 Heal at base** order (Army panel) sends only the wounded soldiers of a squad to the nearest Keep or Barracks. They don't fight on the way, and once healed they go back to their previous order.
   * The **Army panel (O)** selects a squad and how many of each unit type. You can form up to 5 squads plus a reserve. The selected soldiers closest to the target take the order.
   * Orders:
@@ -169,7 +170,7 @@ The button then appears on the sign-in and sign-up screens. The server verifies 
 ### Quests, events, strongholds and relics
 
 * **Quests:** new lords follow an 11-step chain (Keep, farm, lumber mill, windmill, houses, quarry, hunt, Keep level 2, barracks, soldiers, outpost), each with a reward. Veteran accounts skip it.
-* **While you were away:** after 90 seconds or more offline, the next login shows what the empire produced and what happened (attacks, caravans, buildings lost).
+* **While you were away:** after 90 seconds or more offline, the next login shows what happened (attacks, caravans, buildings lost). Your empire produces nothing while you're offline, and upkeep and army food are paused too, so resources only grow while you play.
 * **World events** every `EVENT_MINUTES`:
   * 🐉 **Ember Dragon:** a flying boss that lands near a grown empire and burns buildings.
   * 💰 **Merchant convoy:** a guarded wagon that crosses the realm; rob it before it arrives.

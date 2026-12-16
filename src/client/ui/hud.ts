@@ -1094,7 +1094,7 @@ export class UI {
     const h = Math.floor(a.secs / 3600), m = Math.floor((a.secs % 3600) / 60);
     const gains = RES.filter(k => a.gain[k]).map(k => `<span class="cost ${a.gain[k] < 0 ? 'short' : ''}">${RES_INFO[k].icon} ${a.gain[k] > 0 ? '+' : ''}${fmt(a.gain[k])}</span>`).join(' ');
     return `<div class="note">You were away for <b>${h ? `${h}h ` : ''}${m}m</b>.</div>
-      <h3>Your treasury changed by</h3><div class="stats">${gains || 'nothing — build farms, mills and mines to earn while offline'}</div>
+      <h3>Your treasury changed by</h3><div class="stats">${gains || 'nothing'}</div><div class="note small">Your lands rest while you are away: nothing is produced or spent until you return.</div>
       <h3>What happened</h3><div class="list">${a.log.length ? a.log.map(l => `<div class="row"><div class="info">${esc(l)}</div></div>`).join('') : '<div class="note small">All was quiet in your lands.</div>'}</div>
       <button id="away-ok" class="primary">To arms!</button>`;
   }
@@ -1311,7 +1311,7 @@ function helpHtml(): string {
   <p>At Keep level 3, build a <b>Steward's Hall</b> to get a steward: a manager who repairs, builds, upgrades and trains for you. Right-click the hall to set each steward's <b>focus</b> (resources, security, expansion, upgrades), the <b>order of jobs</b> it does and a <b>reserve</b> it won't spend below. Each hall level holds one more steward. Stewards must walk to a building to work on it, and enemies can kill them — rehire a slain one at the hall.</p>
   <h3>The Forge</h3>
   <p>Build a <b>Blacksmith</b> and press <b>G</b>. Forge weapons the shop doesn't sell (Crossbow, Fire Staff, Warhammer, the life-stealing <b>Runeblade</b>, the chain-lightning <b>Stormbow</b>) and temper any weapon from +1 up to <b>+5 Legendary</b> (+10% damage per level). Higher tiers need a higher-level Blacksmith.</p>
-  <p>Everything you own sits in a persistent world that runs 24/7, even while you're offline. Defend it with towers, walls, footmen and allies.</p>
+  <p>Everything you own sits in a persistent world that runs 24/7, even while you're offline, so defend it with towers, walls, footmen and allies. Your buildings only produce while you're in the realm: offline, nothing is produced and no upkeep is paid.</p>
   <h3>Resources you can't produce</h3>
   <p>Your <b>Keep</b> slowly gathers every resource your empire doesn't make itself (more at higher Keep levels) — even crystal far from the Crystal Wastes. For more, buy it with gold at the <b>Market (V)</b>, raid enemy caravans, trade with clanmates, or push outposts toward the right region.</p>
   <h3>People, Regions &amp; Caravans</h3>

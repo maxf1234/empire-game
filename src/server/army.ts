@@ -4,7 +4,7 @@ import {
   UNITS, UNIT_BY_ID, UNIT_CART, levelMult, canAfford, payCost, armyCap, RES, emptyRes, Res, costValue,
   TECH_BY_ID, TECH_TIERS, TECHS, DEPOT_RANGE,
   HEAL_HOME_TILES } from '../shared/defs';
-import { moveCircle } from '../shared/physics';
+import { moveCircle, steerAround } from '../shared/physics';
 import { E } from '../shared/protocol';
 import type { World } from './world';
 import { UNIT_ORDERS, UNIT_STANCES } from './types';
@@ -527,8 +527,13 @@ export function updateUnits(w: World) {
     if (has) f.angle = Math.atan2(dy, dx);
     if (d > (has ? reach - 6 : 4)) {
       const step = Math.min(f.speed * (f.slowUntil > t ? 0.5 : 1) * DT, d);
-      [f.x, f.y] = moveCircle(f.x, f.y, 12, dx / d * step, dy / d * step, w.blockFor(f.owner));
-      if (!has) f.angle = Math.atan2(dy, dx);
+      const block = w.blockFor(f.owner);
+      let mx = dx / d, my = dy / d;
+      // travelling (not chasing a foe): glide round the smooth bubbles around water and walls
+      if (!has) [mx, my, f.det] = steerAround(f.x, f.y, gx, gy, block, f.det, t);
+      else f.det = undefined;
+      [f.x, f.y] = moveCircle(f.x, f.y, 12, mx * step, my * step, block);
+      if (!has) f.angle = Math.atan2(my, mx);
     }
     if (has && d <= reach && t >= f.attackReady) {
       f.attackReady = t + def.rate;
