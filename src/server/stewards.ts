@@ -293,6 +293,13 @@ function stepSteward(w: World, acc: Account, rec: Steward, f: Footman, t: number
   }
   // a steward at home slowly recovers
   if (f.hp < f.maxHp && t - (f.hurtAt ?? -99) > 10) f.hp = Math.min(f.maxHp, f.hp + f.maxHp * 0.02 * DT);
+  // the lord is away: stewards stop work (and spend nothing) and wait at the hall
+  if (!w.online(acc.id)) {
+    tasks.delete(f.id);
+    if (home) { const [hx, hy] = w.bcenter(home); moveTo(w, f, hx, hy + home.def.h * TILE / 2 + 10); }
+    idle.set(f.id, { x: f.x, y: f.y, at: t + 1, why: 'Resting until you return' });
+    return;
+  }
   let task = tasks.get(f.id);
   if (task && t > task.until) { tasks.delete(f.id); task = undefined; }
   if (!task && keep && hallReady(hall) && t >= f.nextThink) {

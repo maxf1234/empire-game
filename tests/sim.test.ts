@@ -13,6 +13,13 @@ test('bots settle, build and the world survives a long simulation', () => {
   const w = new World(424242);
   ensureBots(w, 12);
   economyTick(w); rankingTick(w);
+  // with nobody real in the realm, bots stand idle and earn nothing
+  const res0 = JSON.stringify([...w.accounts.values()].filter(a => a.bot).map(a => a.res));
+  for (let i = 0; i < 20 * 30; i++) step(w);
+  assert.strictEqual([...w.keeps].length, 0, 'idle bots found no keeps');
+  assert.strictEqual(JSON.stringify([...w.accounts.values()].filter(a => a.bot).map(a => a.res)), res0, 'idle bots earn nothing');
+  // a real person logs in: the bots get to work
+  w.humansOnline = () => true;
   const ticks = 20 * 60 * 8; // 8 simulated minutes
   for (let i = 0; i < ticks; i++) step(w);
   const keeps = [...w.keeps].length;

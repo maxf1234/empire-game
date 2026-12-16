@@ -137,6 +137,8 @@ export class World {
 
   /** Is a real person watching this account right now? */
   online(accId: number): boolean { return !!this.players.get(accId)?.conn; }
+  /** Is any real person in the realm? Bots only play while someone is. */
+  humansOnline(): boolean { for (const p of this.players.values()) if (p.conn && !p.bot) return true; return false; }
 
   /** Remember something that happened while the lord was away, for their "while you were away" report. */
   awayNote(accId: number, key: string, text: string) {

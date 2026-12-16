@@ -177,9 +177,12 @@ function slotOf(acc: Account, id: string) { return acc.slots.indexOf(id); }
 
 export function updateBots(w: World) {
   const t = w.time;
+  // bots only play while a real person is in the realm; otherwise they stand idle
+  const active = w.humansOnline();
   for (const p of w.players.values()) {
     const b = p.bot;
     if (!b || !p.alive) continue;
+    if (!active) { p.mx = 0; p.my = 0; p.firing = false; continue; }
     const acc = p.acc;
     if (t >= b.nextThink) {
       b.nextThink = t + 0.4 + Math.random() * 0.3;

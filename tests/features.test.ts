@@ -432,6 +432,15 @@ test("stewards from the Steward's Hall walk to work, follow priorities and can b
   assert.ok(acc.rt.bids.size > before, `the steward built something (${before} -> ${acc.rt.bids.size})`);
   assert.strictEqual(far, 0, 'it only builds where it stands');
   assert.ok(stewardInfo(w, acc).log.some(l => l.includes('built')), 'its work shows in the log');
+  // offline, stewards rest and spend nothing
+  const online = w.online;
+  w.online = () => false;
+  const resOff = { ...acc.res }, nOff = acc.rt.bids.size;
+  step(20);
+  assert.strictEqual(acc.rt.bids.size, nOff, 'no building while the lord is away');
+  assert.deepStrictEqual(acc.res, resOff, 'nothing spent while the lord is away');
+  assert.ok(stewardInfo(w, acc).list[0].status.includes('Resting'));
+  w.online = online;
   // the steward must walk to the site: it is never more than a few tiles from where it worked
   // killed: the record stays and can be rehired
   hurtFootman(w, w.footmen.get(rec.fid)!, 9999, { kind: 'm', acc: 0, id: 1 });

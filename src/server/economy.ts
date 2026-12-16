@@ -30,6 +30,7 @@ export function wealthDamping(nw: number): number {
 
 export function economyTick(w: World) {
   const t = w.time;
+  const humans = w.humansOnline();
   const unitPop = new Map<number, number>(), unitFood = new Map<number, number>();
   for (const f of w.footmen.values()) {
     const u = UNITS[f.utype];
@@ -79,7 +80,7 @@ export function economyTick(w: World) {
     if ((acc.tributeUntil || 0) > t) mult *= 1 + TRIBUTE_BONUS;
     const goldRelic = 1 + relicBonus(acc).gold;
     // an empire only works while its lord is in the realm: offline, nothing is produced and nothing is spent
-    const online = acc.bot || w.online(acc.id);
+    const online = acc.bot ? humans : w.online(acc.id);
     const direct = emptyRes();
     for (const id of rt.bids) {
       const b = w.buildings.get(id);

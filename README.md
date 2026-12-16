@@ -170,7 +170,7 @@ The button then appears on the sign-in and sign-up screens. The server verifies 
 ### Quests, events, strongholds and relics
 
 * **Quests:** new lords follow an 11-step chain (Keep, farm, lumber mill, windmill, houses, quarry, hunt, Keep level 2, barracks, soldiers, outpost), each with a reward. Veteran accounts skip it.
-* **While you were away:** after 90 seconds or more offline, the next login shows what happened (attacks, caravans, buildings lost). Your empire produces nothing while you're offline, and upkeep and army food are paused too, so resources only grow while you play.
+* **While you were away:** after 90 seconds or more offline, the next login shows what happened (attacks, caravans, buildings lost). Your empire produces nothing while you're offline, and upkeep and army food are paused too, so resources only grow while you play. Stewards rest at their hall while you're away, and bots only play (move, build and earn) while at least one real player is online.
 * **World events** every `EVENT_MINUTES`:
   * 🐉 **Ember Dragon:** a flying boss that lands near a grown empire and burns buildings.
   * 💰 **Merchant convoy:** a guarded wagon that crosses the realm; rob it before it arrives.
