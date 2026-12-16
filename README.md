@@ -122,6 +122,10 @@ The button then appears on the sign-in and sign-up screens. The server verifies 
 * **Keep trickle:** the Keep slowly gathers any resource your empire doesn't produce at all, so nobody is locked out of crystal or iron. The rate scales with Keep level. Wood, stone and food come at about 0.15/s, iron at 0.06/s and crystal at 0.02/s, before `ECONOMY_SPEED`.
 * **Caravans:** buildings on your Keep's own land deliver directly. Goods produced on an outpost's land are gathered at that outpost 📦 and sent to the Keep by cart. Anyone who destroys a cart takes its cargo, so escort them.
 * **Build times** are measured in minutes and grow with level.
+* **Steward's Hall 🧑‍💼 (Keep level 3, one per player):** hires stewards, managers who run your base for you.
+  * The first steward is free. The hall holds one steward per hall level, so each upgrade allows one more (300 gold for the second, 600 for the third, and so on).
+  * Each steward has a **focus** (Balanced, Resources, Secure, Expand or Upgrade) that picks which buildings it prefers, an **ordered job list** (repair, build, upgrade, train soldiers) that you can reorder or trim, and a **reserve** (0–75% of storage) it never spends below.
+  * Stewards walk to a building and must stand next to it to work. They flee to the Keep when hit and can be killed. A slain steward can be rehired for 200 gold with the same settings.
 * **Growing:** upgrade any building (right-click it, or hover it and press **U**). **Outposts** 🚩 can be planted anywhere on the map that isn't someone else's land, and claim new land around themselves. Each Keep level allows one more.
 
 ### Combat and progression
@@ -131,7 +135,8 @@ The button then appears on the sign-in and sign-up screens. The server verifies 
   * Monsters get stronger toward the world's edge.
   * Towers defend territory automatically.
 * **Armies:** Barracks train Spearmen, Archers, Knights and Battering Rams. Each needs population and food upkeep.
-  * Soldiers heal slowly after 6 seconds out of combat: 1% of their health per second, 2% on their lord's own land.
+  * **Healing:** in the field, soldiers start healing 30 seconds after their last hit, at 0.3% of their health per second (about 5 minutes for a full heal). Within 4 tiles of their own Keep or a finished Barracks, healing starts 5 seconds after the last hit at 5% per second (about 20 seconds for a full heal).
+  * The **🏥 Heal at base** order (Army panel) sends only the wounded soldiers of a squad to the nearest Keep or Barracks. They don't fight on the way, and once healed they go back to their previous order.
   * The **Army panel (O)** selects a squad and how many of each unit type. You can form up to 5 squads plus a reserve. The selected soldiers closest to the target take the order.
   * Orders:
     * follow

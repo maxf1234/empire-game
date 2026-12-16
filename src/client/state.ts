@@ -69,6 +69,10 @@ export interface MeState {
   mats: Record<string, number>; techs: (string | null)[];
   army: { units: number; queued: number; cap: number; order: string; groups: (number | string)[][] };
   barracks: { id: number; q: string[]; left: number }[];
+  stewards?: {
+    hall: { id: number; level: number; ready: boolean } | null; hireCost: number; rehire: number; log: string[];
+    list: { id: number; name: string; focus: string; jobs: string[]; reserve: number; alive: boolean; hp: number; maxHp: number; x: number; y: number; status: string }[];
+  };
   diplo: {
     pacts: { id: number; name: string; breakIn: number; since: number }[]; offers: { id: number; name: string }[];
     allies?: { id: number; name: string; online: boolean }[]; tradeIn?: TradeView[]; tradeOut?: TradeView[];

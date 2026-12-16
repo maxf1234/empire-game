@@ -20,7 +20,7 @@ export function serialize(w: World): string {
   }));
   const units = [...w.footmen.values()].filter(f => f.hp > 0).map(f => ({
     id: f.id, owner: f.owner, barracks: f.barracks, utype: f.utype, lvl: f.lvl, order: f.order, ox: f.ox, oy: f.oy, squad: f.squad, stance: f.stance,
-    goods: f.goods, dest: f.dest, speed: f.speed, x: Math.round(f.x), y: Math.round(f.y), hp: Math.round(f.hp), maxHp: f.maxHp,
+    goods: f.goods, dest: f.dest, mgr: f.mgr, speed: f.speed, x: Math.round(f.x), y: Math.round(f.y), hp: Math.round(f.hp), maxHp: f.maxHp,
   }));
   const pacts = [...w.pacts.values()];
   const clans = [...w.clans.values()];

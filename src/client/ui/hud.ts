@@ -2,7 +2,7 @@ import {
   BUILDINGS, BUILDING_BY_ID, BuildingDef, RES, RES_INFO, WEAPONS, WEAPON_BY_ID, ARMORS, ARMOR_BY_ID, ABILITIES, ABILITY_BY_ID,
   CLASSES, CONSUMABLES, Cost, canAfford, costString, upgradeCost, levelMult, hpMult, keepRadius, outpostRadius, maxOutposts, ruleMatches, scaleCost, FORGE_MAX, FORGE_NAMES, FORGE_BONUS, forgeCost,
   CLASS_BY_ID, MONSTERS, PLAYER_COLORS, Res, UNITS, UNIT_BY_ID, keepTrickle, TECHS, TECH_TIERS, MATERIALS, forgeMats, DEPOT_RANGE,
-  RARITIES, RELIC_SLOTS, RELIC_BAG, relicName, relicIcon, affixText, relicStats, Relic,
+  RARITIES, RELIC_SLOTS, RELIC_BAG, relicName, relicIcon, affixText, relicStats, Relic, STEWARD_FOCI, STEWARD_JOBS, STEWARD_RESERVES,
 } from '../../shared/defs';
 import { TILE, CLAN_COST, MAX_CLAN, SAFE_RADIUS_TILES, MAX_BUILDING_LEVEL, BF_CONSTRUCTING, BF_CUTOFF, BF_STOCK, BF_UNSTAFFED } from '../../shared/constants';
 import { T, TILE_INFO, REGION_TYPES, regionAt } from '../../shared/terrain';
@@ -801,6 +801,7 @@ export class UI {
     if (stats.length) h += `<div class="stats">${stats.join(' · ')}</div>`;
     if (mine && b.type === 'blacksmith') h += `<button id="bforge">⚒️ Open the Forge</button>`;
     if (mine && b.type === 'barracks' && !(b.flags & BF_CONSTRUCTING)) h += this.barracksHtml(b);
+    if (mine && b.type === 'stewardhall') h += this.stewardsHtml();
     if (mine) {
       if (b.level < MAX_BUILDING_LEVEL && !((b.type === 'wall' || b.type === 'gate') && b.level >= 3)) {
         const cost = upgradeCost(b.def, b.level + 1);
@@ -825,10 +826,59 @@ export class UI {
     const fg = q('#bforge'); if (fg) fg.onclick = () => this.open('forge');
     body.querySelectorAll<HTMLElement>('[data-train]').forEach(e => e.onclick = () => { conn.send({ t: 'train', b: b.id, u: e.dataset.train }); audio.play('build'); this.dirty(); });
     body.querySelectorAll<HTMLElement>('[data-order]').forEach(e => e.onclick = () => { conn.send({ t: 'army', o: e.dataset.order }); this.dirty(); });
+    this.bindStewards(body);
     const rp = q('#brep'); if (rp) rp.onclick = () => { conn.send({ t: 'repair', id: b.id }); this.dirty(); };
     const dm = q('#bdem'); if (dm) dm.onclick = () => {
       if (confirm(b.type === 'keep' ? 'Abandon your Keep? ALL your buildings will collapse.' : `Demolish this ${b.def.name}?`)) { conn.send({ t: 'demolish', id: b.id }); this.close(); }
     };
+  }
+
+  stewardsHtml(): string {
+    const S = this.st.me!.stewards;
+    if (!S) return '';
+    let h = '<h3>🧑‍💼 Stewards</h3>';
+    if (!S.hall?.ready) return h + '<div class="note small">Your first steward arrives when the hall is finished.</div>';
+    h += `<div class="note small">Stewards walk to a building to work on it, so keep them safe: they flee when hit and can be killed. Each one does the jobs you allow, <b>in your order</b>, prefers buildings that fit its <b>focus</b>, and never spends below its <b>reserve</b>. The hall holds one steward per level (${S.list.length}/${S.hall.level}).</div>`;
+    for (const s of S.list) {
+      const pct = s.alive ? Math.round((s.hp / s.maxHp) * 100) : 0;
+      h += `<div class="steward ${s.alive ? '' : 'dead'}"><div class="sth"><b>🧑‍💼 ${esc(s.name)}</b> <span class="sub">${esc(s.status)}</span>
+        <span class="act">${s.alive ? `<span class="sthp"><i style="width:${pct}%"></i></span><button data-stview="${s.x},${s.y}" title="Look at them">👁</button>` : `<button data-strehire="${s.id}">Rehire ${this.costHtml({ gold: S.rehire })}</button>`}
+        <button class="danger" data-stdis="${s.id}" title="Dismiss">✕</button></span></div>`;
+      h += '<div class="stl">Focus</div><div class="tabs">' + STEWARD_FOCI.map(([f, label, tip]) => `<button class="tab ${s.focus === f ? 'on' : ''}" data-stfocus="${s.id}:${f}" title="${esc(tip)}">${label}</button>`).join('') + '</div>';
+      h += '<div class="stl">Jobs in order of priority</div><div class="stjobs">';
+      s.jobs.forEach((j, i) => {
+        const d = STEWARD_JOBS.find(x => x[0] === j)!;
+        h += `<span class="stjob" title="${esc(d[2])}"><b>${i + 1}.</b> ${d[1]} <button data-stmove="${s.id}:${i}:-1" ${i ? '' : 'disabled'}>▲</button><button data-stmove="${s.id}:${i}:1" ${i < s.jobs.length - 1 ? '' : 'disabled'}>▼</button><button data-stoff="${s.id}:${j}" title="Stop doing this">✕</button></span>`;
+      });
+      for (const [j, label, tip] of STEWARD_JOBS) if (!s.jobs.includes(j)) h += `<button class="stadd" data-ston="${s.id}:${j}" title="${esc(tip)}">+ ${label}</button>`;
+      if (!s.jobs.length) h += '<span class="sub">No jobs: this steward just waits.</span>';
+      h += '</div><div class="stl">Never spend below</div><div class="tabs">' + STEWARD_RESERVES.map(r => `<button class="tab ${s.reserve === r ? 'on' : ''}" data-stres="${s.id}:${r}">${r ? `${r * 100}% of storage` : 'spend freely'}</button>`).join('') + '</div></div>';
+    }
+    if (S.list.length < S.hall.level) h += `<button id="sthire">➕ Hire a steward ${S.hireCost ? this.costHtml({ gold: S.hireCost }) : '(free)'}</button>`;
+    else if (S.hall.level < MAX_BUILDING_LEVEL) h += `<div class="note small">Upgrade the hall to level ${S.hall.level + 1} to hire another steward.</div>`;
+    if (S.log.length) h += `<h3>Recent work</h3><div class="clog">${S.log.map(l => `<div>${esc(l)}</div>`).join('')}</div>`;
+    return h;
+  }
+  bindStewards(body: HTMLElement) {
+    const S = this.st.me?.stewards;
+    if (!S) return;
+    const send = (op: string, extra: Record<string, unknown>) => { conn.send({ t: 'steward', op, ...extra }); audio.play('click'); this.dirty(); };
+    const rec = (id: number) => S.list.find(s => s.id === id)!;
+    const hire = body.querySelector<HTMLElement>('#sthire'); if (hire) hire.onclick = () => send('hire', {});
+    body.querySelectorAll<HTMLElement>('[data-strehire]').forEach(e => e.onclick = () => send('rehire', { id: +e.dataset.strehire! }));
+    body.querySelectorAll<HTMLElement>('[data-stdis]').forEach(e => e.onclick = () => { if (confirm(`Dismiss ${rec(+e.dataset.stdis!).name}? Hiring a new steward costs gold.`)) send('dismiss', { id: +e.dataset.stdis! }); });
+    body.querySelectorAll<HTMLElement>('[data-stview]').forEach(e => e.onclick = () => { const [x, y] = e.dataset.stview!.split(',').map(Number); this.viewAt(x, y); });
+    body.querySelectorAll<HTMLElement>('[data-stfocus]').forEach(e => e.onclick = () => { const [id, f] = e.dataset.stfocus!.split(':'); send('set', { id: +id, focus: f }); });
+    body.querySelectorAll<HTMLElement>('[data-stres]').forEach(e => e.onclick = () => { const [id, r] = e.dataset.stres!.split(':'); send('set', { id: +id, reserve: +r }); });
+    body.querySelectorAll<HTMLElement>('[data-stmove]').forEach(e => e.onclick = () => {
+      const [id, i, d] = e.dataset.stmove!.split(':').map(Number);
+      const jobs = [...rec(id).jobs]; const j = i + d;
+      if (j < 0 || j >= jobs.length) return;
+      [jobs[i], jobs[j]] = [jobs[j], jobs[i]];
+      send('set', { id, jobs });
+    });
+    body.querySelectorAll<HTMLElement>('[data-stoff]').forEach(e => e.onclick = () => { const [id, j] = e.dataset.stoff!.split(':'); send('set', { id: +id, jobs: rec(+id).jobs.filter(x => x !== j) }); });
+    body.querySelectorAll<HTMLElement>('[data-ston]').forEach(e => e.onclick = () => { const [id, j] = e.dataset.ston!.split(':'); send('set', { id: +id, jobs: [...rec(+id).jobs, j] }); });
   }
 
   barracksHtml(b: CBuilding): string {
@@ -1204,6 +1254,7 @@ const ORDERS: [string, string, string][] = [
   ['scout', '🔭 Scout', 'Range far around where you stand, revealing the map. Scouts never fight and report enemy Keeps'],
   ['wander', '🎲 Wander', 'Click the map: roam around that area, fighting what they meet'],
   ['spread', '✳️ Spread out', 'Click the map: fan out over an area as a picket line, each holding a spot'],
+  ['heal', '🏥 Heal at base', 'Wounded soldiers fall back to your Keep or nearest Barracks, heal fully in about 20 s, then return to their orders'],
 ];
 const STANCES: [string, string, string][] = [
   ['aggressive', '⚔️ Aggressive', 'Attack any enemy or monster that comes close'],
@@ -1255,6 +1306,8 @@ function helpHtml(): string {
   <h3>Growing your Domain</h3>
   <p><b>Upgrade</b> any building (right-click it, or hover and press <b>U</b>) for +50% output and +35% health. Buildings can't exceed your Keep's level, so upgrade the Keep first: it widens your territory, unlocks buildings and allows more outposts.</p>
   <p><b>Outposts</b> 🚩 claim a circle of new land anywhere you like — next to gold veins, crystal or rivers far from home. Each Keep level allows one more outpost, and if an outpost falls, its land goes with it.</p>
+  <h3>Steward's Hall 🧑‍💼</h3>
+  <p>At Keep level 3, build a <b>Steward's Hall</b> to get a steward: a manager who repairs, builds, upgrades and trains for you. Right-click the hall to set each steward's <b>focus</b> (resources, security, expansion, upgrades), the <b>order of jobs</b> it does and a <b>reserve</b> it won't spend below. Each hall level holds one more steward. Stewards must walk to a building to work on it, and enemies can kill them — rehire a slain one at the hall.</p>
   <h3>The Forge</h3>
   <p>Build a <b>Blacksmith</b> and press <b>G</b>. Forge weapons the shop doesn't sell (Crossbow, Fire Staff, Warhammer, the life-stealing <b>Runeblade</b>, the chain-lightning <b>Stormbow</b>) and temper any weapon from +1 up to <b>+5 Legendary</b> (+10% damage per level). Higher tiers need a higher-level Blacksmith.</p>
   <p>Everything you own sits in a persistent world that runs 24/7, even while you're offline. Defend it with towers, walls, footmen and allies.</p>
@@ -1264,7 +1317,7 @@ function helpHtml(): string {
   <p>Every building needs <b>👷 workers</b> and every soldier a bed: build <b>Houses</b> or production falls. The map is split into <b>regions</b> — Fertile Vales, Old Forests, Stonelands, Iron Hills, Golden Reaches and the rare <b>Crystal Wastes</b>, the only place crystal exists. Your current region shows under the minimap.</p>
   <p><b>Outposts</b> 🚩 can be planted anywhere on the map that isn't someone else's land. Everything produced on an outpost's land is gathered at the outpost 📦 and sent to your Keep by <b>🛒 caravan</b>. Caravans can be ambushed — whoever destroys one steals its cargo — so escort them (Army panel, <b>O</b>). Buildings on your Keep's own land deliver directly.</p>
   <h3>Armies, Doctrines &amp; Diplomacy</h3>
-  <p>Train Spearmen, Archers, Knights and Rams at the Barracks (right-click it). Wounded soldiers heal slowly once they're out of combat, faster on your own land. <b>N</b> makes them follow you, <b>J</b> sends them marching to your cursor where they attack anything hostile, <b>P</b> sends them home. Press <b>O</b> for the Army panel: pick a squad and how many of each type, then order them to <b>hold</b> a spot, <b>escort caravans</b>, <b>scout</b> (they never fight and report enemy Keeps), <b>wander</b> an area or <b>spread out</b> as a picket line. Stances: <b>aggressive</b> (attack anyone close), <b>defensive</b> (only those who attacked you) or <b>passive</b>. Each Keep level unlocks a tier of <b>doctrines (K)</b>: Trade, War or Arcane — you can only pick one. <b>Peace pacts (L)</b> make allies of rival lords, but either side may break them with 2 minutes' warning.</p>
+  <p>Train Spearmen, Archers, Knights and Rams at the Barracks (right-click it). Wounded soldiers heal very slowly in the field (starting 30 seconds after the fight), but near your Keep or a Barracks they heal fully in about 20 seconds: the <b>🏥 Heal at base</b> order sends only the wounded back, and they return to their post afterwards. <b>N</b> makes them follow you, <b>J</b> sends them marching to your cursor where they attack anything hostile, <b>P</b> sends them home. Press <b>O</b> for the Army panel: pick a squad and how many of each type, then order them to <b>hold</b> a spot, <b>escort caravans</b>, <b>scout</b> (they never fight and report enemy Keeps), <b>wander</b> an area or <b>spread out</b> as a picket line. Stances: <b>aggressive</b> (attack anyone close), <b>defensive</b> (only those who attacked you) or <b>passive</b>. Each Keep level unlocks a tier of <b>doctrines (K)</b>: Trade, War or Arcane — you can only pick one. <b>Peace pacts (L)</b> make allies of rival lords, but either side may break them with 2 minutes' warning.</p>
   <p>You only see what your lord, soldiers, buildings and allies can see — the rest is <b>fog of war</b>.</p>
   <h3>Death &amp; Plunder</h3>
   <p>When you die you <b>keep your empire</b> but drop <b>75%</b> of the goods you hold; your killer takes 20%. Destroying a Keep still collapses its entire empire. New and respawned players get a 5-minute shield that breaks if they attack.</p>

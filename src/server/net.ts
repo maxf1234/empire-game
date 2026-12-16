@@ -17,6 +17,7 @@ import { useAbility } from './abilities';
 import { usePotion, throwBomb } from './combat';
 import { buy, equip, switchWeapon, trade, placeBounty, give, forgeWeapon } from './shop';
 import { clanOp, clanInfo } from './clans';
+import { stewardOp, stewardInfo } from './stewards';
 import { trainUnit, armyOrder, armyStance, formSquad, armyGroups, parseSel, chooseTech, armySize, soldiersOf } from './army';
 import { pactOp, diplomacyInfo, offerOp } from './diplomacy';
 import { relicOp, relicBonus } from './relics';
@@ -387,6 +388,7 @@ export class Net {
         this.sendMe(c);
         return;
       }
+      case 'steward': this.err(c, stewardOp(w, acc, String(msg.op), msg)); this.sendMe(c); return;
       case 'tech': this.err(c, chooseTech(w, acc, String(msg.id))); this.sendMe(c); return;
       case 'pact': this.err(c, pactOp(w, acc, String(msg.op), msg.id ?? msg.name)); this.sendMe(c); return;
       case 'forge': this.err(c, forgeWeapon(w, acc, String(msg.op), String(msg.id))); this.sendMe(c); return;
@@ -643,6 +645,7 @@ export class Net {
       dayTime: t, ...clanInfo(w, acc),
       pop: [rt.popUnits, rt.popWork, rt.pop, +rt.staff.toFixed(2)], mats: acc.mats, techs: acc.techs,
       army: { ...armySize(w, acc), order: soldiersOf(w, acc.id)[0]?.order || 'guard', groups: armyGroups(w, acc) },
+      stewards: stewardInfo(w, acc),
       barracks: [...rt.bids].map(id => w.buildings.get(id)).filter(b => b && b.type === 'barracks')
         .map(b => ({ id: b!.id, q: b!.queue || [], left: b!.queue?.length ? Math.max(0, Math.round((b!.trainEnd || 0) - t)) : 0 })),
       diplo: diplomacyInfo(w, acc),

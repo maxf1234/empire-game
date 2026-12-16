@@ -378,3 +378,19 @@ body.touch #lbmini, body.touch #region { display: none; }
   .dtitle { font-size: 34px; }
 }
 #hud #status a { pointer-events: auto; cursor: pointer; }
+
+/* ------------------------------------------------ stewards */
+.steward { background: #1c140d; border: 1px solid #3a2c1a; border-left: 3px solid var(--gold-d); border-radius: 8px; padding: 7px 9px; margin: 6px 0; }
+.steward.dead { opacity: 0.7; border-left-color: #8a2a20; }
+.sth { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sth .sub { flex: 1; min-width: 120px; }
+.sth .act { display: flex; gap: 4px; align-items: center; }
+.sthp { display: inline-block; width: 50px; height: 6px; background: #3a1410; border-radius: 3px; overflow: hidden; }
+.sthp i { display: block; height: 100%; background: #5fd05a; }
+.stl { font-size: 11px; color: #a8916a; margin: 7px 0 3px; text-transform: uppercase; letter-spacing: 1px; }
+.steward .tabs { margin-bottom: 0; }
+.stjobs { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.stjob { display: inline-flex; align-items: center; gap: 4px; background: #2e2214; border: 1px solid var(--gold-d); border-radius: 6px; padding: 3px 6px; font-size: 12px; }
+#panel-body .stjob button { padding: 1px 5px; font-size: 10px; }
+#panel-body .stjob button:disabled { opacity: 0.3; }
+#panel-body button.stadd { background: none; border-style: dashed; color: #c9b48a; }

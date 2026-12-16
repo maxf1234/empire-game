@@ -5,7 +5,7 @@ import { PROJ_TYPES, BuildingDef, CLASS_BY_ID, MONSTERS, claimRadius, UNIT_CART 
 import { smoothstep, hash2 } from '../../shared/noise';
 import type { GameState, CBuilding } from '../state';
 import { TerrainRenderer, TreeObj } from './terrain';
-import { buildingSprite, buildingDynamic, treeSprite, drawCharacter, drawMonster, drawProjectile, drawCart, drawRam, drawKnightRider, shade, SPRITE_PAD, SPRITE_TOP, hexToRgb } from './sprites';
+import { buildingSprite, buildingDynamic, treeSprite, drawCharacter, drawMonster, drawProjectile, drawCart, drawRam, drawKnightRider, drawSteward, shade, SPRITE_PAD, SPRITE_TOP, hexToRgb } from './sprites';
 import { fx } from './fx';
 import { Atmosphere } from './atmos';
 import { T } from '../../shared/terrain';
@@ -203,6 +203,7 @@ export class Renderer {
       drawables.push({ y: s.y, draw: () => {
         const sw = rt - f.swingStart, mv = moved > 0.05;
         if (f.utype === 4) drawCart(ctx, s.x, s.y, s.a, f.walk, col);
+        else if (f.utype === 5) drawSteward(ctx, s.x, s.y, s.a, f.walk, mv, sw, col, f.id % 5);
         else if (f.utype === 3) drawRam(ctx, s.x, s.y, s.a, sw, col);
         else if (f.utype === 2) drawKnightRider(ctx, s.x, s.y, s.a, f.walk, mv, sw, col, f.id % 5);
         else if (f.utype === 1) drawCharacter(ctx, s.x, s.y, s.a, { color: col, armor: 1, cls: 'ranger', weapon: 2, swing: sw, walk: f.walk, moving: mv, scale: 0.85, skin: f.id % 5, hood: shade(col, -0.35) });

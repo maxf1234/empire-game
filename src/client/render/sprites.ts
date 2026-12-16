@@ -3,6 +3,7 @@ import { TILE } from '../../shared/constants';
 
 // ------------------------------------------------------------------ color utils
 export function hexToRgb(h: string): [number, number, number] {
+  if (!h.startsWith('#')) { const m = h.match(/[\d.]+/g) || ['0', '0', '0']; return [+m[0], +m[1], +m[2]]; }
   const n = parseInt(h.slice(1), 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
@@ -331,6 +332,28 @@ const P: Record<string, Painter> = {
     pillars.sort((a, b) => a[1] - b[1]);
     for (const [x, y] of pillars) { cylinder(ctx, x, y, 5, 26 + lvl * 3, '#cfc8dc'); ctx.fillStyle = '#c9a8ff'; ctx.beginPath(); ctx.arc(x, y - 28 - lvl * 3, 3, 0, Math.PI * 2); ctx.fill(); }
     levelPips(ctx, W - 6, H - 4, lvl);
+  },
+  stewardhall(ctx, W, H, lvl, col) {
+    // a timbered manor with a ledger-office wing and its lord's banner
+    shadowEllipse(ctx, W / 2 + 6, H - 6, W / 2, 11);
+    block(ctx, 6, 22, W - 12, H - 30, 26, '#e6dcc4', '#d8ccb0', 'none');
+    // timber frame
+    ctx.fillStyle = '#5a3a1c';
+    const fy = H - 8 - 26;
+    for (let x = 6; x <= W - 8; x += 12) ctx.fillRect(x, fy, 3, 26);
+    ctx.fillRect(6, fy, W - 12, 3); ctx.fillRect(6, fy + 12, W - 12, 2);
+    gableRoof(ctx, 4, 22, W - 8, H - 30, 26, mix(col, '#5a2a1a', 0.55));
+    // windows lit with candlelight
+    ctx.fillStyle = '#ffd77a';
+    for (const x of [14, W - 22]) { ctx.fillRect(x, fy + 5, 7, 5); ctx.fillStyle = '#5a3a1c'; ctx.fillRect(x + 3, fy + 5, 1, 5); ctx.fillStyle = '#ffd77a'; }
+    door(ctx, W / 2 - 6, H - 8 - 15, 12, 15);
+    // banner pole
+    ctx.fillStyle = '#6b4423'; ctx.fillRect(W - 12, 2, 2, 26);
+    ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(W - 10, 3); ctx.lineTo(W - 1, 7); ctx.lineTo(W - 10, 11); ctx.closePath(); ctx.fill();
+    // scroll sign over the door
+    ctx.fillStyle = '#f3e6c0'; ctx.fillRect(W / 2 - 9, H - 8 - 21, 18, 5);
+    ctx.fillStyle = '#8a6a3a'; ctx.fillRect(W / 2 - 10, H - 8 - 22, 2, 7); ctx.fillRect(W / 2 + 8, H - 8 - 22, 2, 7);
+    levelPips(ctx, W - 6, H - 2, lvl);
   },
   treasury(ctx, W, H, lvl, col) {
     shadowEllipse(ctx, W / 2 + 6, H - 6, W / 2, 10);
@@ -1095,5 +1118,22 @@ export function drawProjectile(ctx: CanvasRenderingContext2D, type: string, x: n
       ctx.fillStyle = Math.sin(t * 40) > 0 ? '#ffee80' : '#ff8030'; ctx.beginPath(); ctx.arc(4, -10, 2, 0, 6.3); ctx.fill();
       break;
   }
+  ctx.restore();
+}
+
+/** A steward: a robed manager with a ledger, a feathered cap and a key ring. */
+export function drawSteward(ctx: CanvasRenderingContext2D, x: number, y: number, a: number, walk: number, moving: boolean, swing: number, col: string, skin: number) {
+  drawCharacter(ctx, x, y, a, { color: shade(col, -0.15), armor: 0, cls: 'steward', weapon: 99, swing: -1, walk, moving, scale: 0.85, skin, hood: undefined });
+  ctx.save();
+  ctx.translate(x, y);
+  // feathered cap
+  ctx.fillStyle = '#3a2a4a'; ctx.beginPath(); ctx.ellipse(0, -21, 7, 3, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillRect(-5, -26, 10, 5);
+  ctx.strokeStyle = '#f0e6c0'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(3, -25); ctx.quadraticCurveTo(9, -32, 11, -28); ctx.stroke();
+  // ledger held in front, opened while working
+  const work = swing >= 0 && swing < 1.5;
+  const lx = Math.cos(a) * 8, ly = Math.sin(a) * 6 + 2;
+  ctx.fillStyle = '#6b3a1c'; ctx.fillRect(lx - 4, ly - 3, 8, 6);
+  ctx.fillStyle = '#f3e6c0'; ctx.fillRect(lx - 3, ly - 2, work ? 6 : 3, 4);
   ctx.restore();
 }

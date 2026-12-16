@@ -101,6 +101,8 @@ export const BUILDINGS: BuildingDef[] = [
     storage: { gold: 4000, wood: 1200, stone: 1200, food: 1200, iron: 600, crystal: 300 } },
   { id: 'blacksmith', name: 'Blacksmith', cat: 'utility', desc: '+8% weapon damage and +5% armor per level (best blacksmith counts).',
     w: 2, h: 2, cost: { gold: 200, stone: 60, iron: 50 }, hp: 500, power: -3, unlock: 2, max: 1, buildTime: 90 },
+  { id: 'stewardhall', name: "Steward's Hall", cat: 'utility', desc: 'Home of your stewards: managers who walk your lands and repair, train, upgrade and build for you, following the focus and priorities you set. Each level allows one more steward. Stewards can be killed.',
+    w: 3, h: 3, cost: { gold: 500, wood: 250, stone: 250 }, hp: 1100, power: -2, unlock: 3, max: 1, buildTime: 120 },
   { id: 'temple', name: 'Temple', cat: 'utility', desc: 'Heals you and your clan nearby. Higher levels heal faster.',
     w: 3, h: 3, cost: { gold: 350, stone: 150, crystal: 30 }, hp: 800, power: -3, unlock: 2, buildTime: 120 },
   { id: 'watchtower', name: 'Watchtower', cat: 'utility', desc: 'Reveals enemies far around it on your minimap and warns you of intruders.',
@@ -130,7 +132,7 @@ export const BUILDINGS: BuildingDef[] = [
 const WORKERS: Record<string, number> = {
   farm: 2, lumbermill: 2, quarry: 3, goldmine: 3, ironmine: 3, crystalmine: 4, market: 2, windmill: 1, watermill: 1,
   manashrine: 3, treasury: 1, blacksmith: 2, temple: 2, watchtower: 1, barracks: 2, archertower: 1, cannontower: 2,
-  magetower: 2, trebuchet: 3, outpost: 1, warehouse: 1,
+  magetower: 2, trebuchet: 3, outpost: 1, warehouse: 1, stewardhall: 2,
 };
 for (const b of BUILDINGS) {
   if (WORKERS[b.id]) b.workers = WORKERS[b.id];
@@ -316,8 +318,31 @@ export const UNITS: UnitDef[] = [
   { id: 'knight', name: 'Knight', icon: '🐴', hp: 300, dmg: 22, rate: 1.0, speed: 200, range: 38, bld: 1, cost: { gold: 160, iron: 50, food: 60 }, food: 0.15, pop: 2, train: 45, barracks: 2, desc: 'Fast, armored cavalry.' },
   { id: 'ram', name: 'Battering Ram', icon: '🪵', hp: 450, dmg: 70, rate: 2.2, speed: 75, range: 30, siege: true, bld: 4, cost: { gold: 180, wood: 200, iron: 30 }, food: 0, pop: 2, train: 60, barracks: 3, desc: 'Only attacks buildings, but smashes them.' },
   { id: 'cart', name: 'Caravan', icon: '🛒', hp: 140, dmg: 0, rate: 1, speed: 85, range: 0, bld: 0, cost: {}, food: 0, pop: 0, train: 0, barracks: 99, desc: 'Carries goods from an outpost to the Keep.' },
+  { id: 'steward', name: 'Steward', icon: '🧑‍💼', hp: 240, dmg: 0, rate: 1, speed: 150, range: 0, bld: 0, cost: {}, food: 0.05, pop: 1, train: 0, barracks: 99, desc: 'Manages your empire from the Steward\'s Hall. Never fights.' },
 ];
 export const UNIT_CART = 4;
+export const UNIT_STEWARD = 5;
+
+// ---------------------------------------------------------------- stewards (base managers)
+export type StewardFocus = 'balanced' | 'resources' | 'secure' | 'expand' | 'upgrade';
+export type StewardJob = 'repair' | 'train' | 'upgrade' | 'build';
+export const STEWARD_FOCI: [StewardFocus, string, string][] = [
+  ['balanced', '⚖️ Balanced', 'A bit of everything, like a sensible lord would'],
+  ['resources', '🌾 Resources', 'Farms, mills, mines, power and storage'],
+  ['secure', '🛡️ Secure', 'Towers, barracks and defenders'],
+  ['expand', '🚩 Expand', 'Outposts, houses and a bigger Keep'],
+  ['upgrade', '⬆️ Upgrade', 'Make what you have stronger before building more'],
+];
+export const STEWARD_JOBS: [StewardJob, string, string][] = [
+  ['repair', '🔧 Repair', 'Repair damaged buildings'],
+  ['train', '🪖 Train soldiers', 'Keep your barracks busy until the army limit'],
+  ['upgrade', '⬆️ Upgrade', 'Upgrade buildings that fit the focus'],
+  ['build', '🔨 Build', 'Place new buildings that fit the focus'],
+];
+export const STEWARD_RESERVES = [0, 0.25, 0.5, 0.75];   // share of storage they never spend
+/** Hiring: the first steward comes with the hall; more cost gold. Each hall level allows one more. */
+export function stewardHireCost(have: number): number { return have === 0 ? 0 : 300 * have; }
+export const STEWARD_REHIRE = 200;
 /** Peddlers' trickle: the Keep slowly gathers any resource your empire doesn't produce itself (per second, before ECONOMY_SPEED). */
 export const KEEP_TRICKLE: Partial<Record<ResName, number>> = { wood: 0.15, stone: 0.15, food: 0.15, iron: 0.06, crystal: 0.02 };
 export function keepTrickle(k: ResName, keepLevel: number): number { return (KEEP_TRICKLE[k] || 0) * (1 + 0.25 * (keepLevel - 1)); }

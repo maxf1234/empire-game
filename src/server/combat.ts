@@ -2,7 +2,7 @@ import {
   DT, PLAYER_RADIUS, RESPAWN_TIME, SPAWN_SHIELD, KILL_LOOT, DEATH_LOSS, TILE, keysToVector,
 } from '../shared/constants';
 import {
-  WEAPON_BY_ID, ARMOR_BY_ID, CLASS_BY_ID, PROJ_TYPES, ProjType, RES, emptyRes, MONSTERS, CONSUMABLES, FORGE_BONUS, UNIT_CART, MAT_DROPS, MATERIALS,
+  WEAPON_BY_ID, ARMOR_BY_ID, CLASS_BY_ID, PROJ_TYPES, ProjType, RES, emptyRes, MONSTERS, CONSUMABLES, FORGE_BONUS, UNIT_CART, UNIT_STEWARD, MAT_DROPS, MATERIALS,
 } from '../shared/defs';
 import { moveCircle, angleDiff, distToRect } from '../shared/physics';
 import { TILE_INFO, T } from '../shared/terrain';
@@ -118,6 +118,9 @@ export function hurtFootman(w: World, f: Footman, amount: number, src: Source): 
     if (f.utype === UNIT_CART && w.time - owner.rt.lastCartAlert > 15) {
       owner.rt.lastCartAlert = w.time;
       w.sendTo(owner.id, { t: 'alert', x: Math.round(f.x), y: Math.round(f.y), kind: 'cart', text: `🛒 ${who} is attacking your caravan!` });
+    } else if (f.utype === UNIT_STEWARD && w.time - owner.rt.lastUnitAlert > 10) {
+      owner.rt.lastUnitAlert = w.time;
+      w.sendTo(owner.id, { t: 'alert', x: Math.round(f.x), y: Math.round(f.y), kind: 'army', text: `🧑‍💼 ${who} is attacking your steward!` });
     } else if (f.utype !== UNIT_CART && w.time - owner.rt.lastUnitAlert > 25) {
       owner.rt.lastUnitAlert = w.time;
       w.sendTo(owner.id, { t: 'alert', x: Math.round(f.x), y: Math.round(f.y), kind: 'army', text: `🪖 ${who} is fighting your soldiers!` });
@@ -129,7 +132,11 @@ export function hurtFootman(w: World, f: Footman, amount: number, src: Source): 
     const killer = w.accounts.get(src.acc);
     if (killer && src.acc !== f.owner) { w.addXp(killer, 15); warScore(w, killer.id, f.owner, 1); }
     if (f.utype === UNIT_CART) cartDestroyed(w, f, src);
-    else w.awayNote(f.owner, 'unit', '🪖 Soldiers fell in battle');
+    else if (f.utype === UNIT_STEWARD) {
+      const nm = w.accounts.get(f.owner)?.stewards?.find(s => s.id === f.mgr)?.name || 'A steward';
+      w.toast(f.owner, `☠️ ${nm} the steward was slain! Rehire them at the Steward's Hall.`, 'bad');
+      w.awayNote(f.owner, 'steward', `☠️ ${nm} the steward was slain`);
+    } else w.awayNote(f.owner, 'unit', '🪖 Soldiers fell in battle');
   }
   return dmg;
 }

@@ -1,3 +1,4 @@
+import type { StewardFocus, StewardJob } from '../shared/defs';
 import type { Res, BuildingDef, MonsterDef, ProjType, Relic, RelicStats } from '../shared/defs';
 import type { WebSocket } from 'ws';
 
@@ -85,6 +86,7 @@ export interface Account {
   awayAt?: number;               // wall clock when they logged off (for the away report)
   awayRes?: Res;
   awayLog?: [string, string, number][]; // key, text, count
+  stewards?: Steward[];          // base managers hired at the Steward's Hall
   rt: AccountRuntime;
 }
 
@@ -168,10 +170,19 @@ export interface Monster {
   route?: [number, number][];  // convoys: waypoints still ahead
 }
 
-export type UnitOrder = 'guard' | 'follow' | 'move' | 'hold' | 'escort' | 'scout' | 'wander' | 'spread';
+export type UnitOrder = 'guard' | 'follow' | 'move' | 'hold' | 'escort' | 'scout' | 'wander' | 'spread' | 'heal';
 export type UnitStance = 'aggressive' | 'defensive' | 'passive';
-export const UNIT_ORDERS: UnitOrder[] = ['guard', 'follow', 'move', 'hold', 'escort', 'scout', 'wander', 'spread'];
+export const UNIT_ORDERS: UnitOrder[] = ['guard', 'follow', 'move', 'hold', 'escort', 'scout', 'wander', 'spread', 'heal'];
 export const UNIT_STANCES: UnitStance[] = ['aggressive', 'defensive', 'passive'];
+export interface Steward {
+  id: number;
+  name: string;
+  focus: StewardFocus;
+  jobs: StewardJob[];    // priority order; only these jobs are done
+  reserve: number;       // share of storage it never spends
+  fid: number;           // its walking unit (0 = slain, waiting to be rehired)
+}
+
 export interface Footman {
   id: number;
   owner: number;
@@ -196,6 +207,8 @@ export interface Footman {
   slowUntil: number;
   swingT: number;
   hurtAt?: number;       // when it last took damage (soldiers heal once out of combat)
+  prev?: [UnitOrder, number, number];
+  mgr?: number;          // stewards: id of the Steward record they embody  // the order to go back to after healing at base
 }
 
 export interface Source { kind: 'p' | 'b' | 'm' | 'f' | 'x'; acc: number; id: number; ability?: boolean; weapon?: boolean; name?: string }

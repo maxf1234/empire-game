@@ -18,7 +18,7 @@ const FIRST = ['Aldric', 'Brienne', 'Cedric', 'Darian', 'Elowen', 'Fenwick', 'Gw
 const TITLE = ['Sir', 'Lady', 'Lord', 'Baron', 'Dame', 'Count', 'Duke', 'Earl'];
 
 // Build plan: [type, desired count]. Bots walk this list and build the first unmet, affordable item.
-const PLAN: [string, number][] = [
+export const PLAN: [string, number][] = [
   ['house', 1], ['farm', 1], ['lumbermill', 1], ['windmill', 1], ['house', 2], ['quarry', 1], ['archertower', 1], ['farm', 2],
   ['goldmine', 1], ['house', 3], ['warehouse', 1], ['treasury', 1], ['outpost', 1], ['house', 4], ['windmill', 2], ['market', 1], ['lumbermill', 2], ['archertower', 2], ['ironmine', 1],
   ['blacksmith', 1], ['watermill', 1], ['barracks', 1], ['windmill', 3], ['cannontower', 1], ['quarry', 2],
@@ -56,7 +56,7 @@ export function spawnBot(w: World, acc: Account) {
   return p;
 }
 
-function findSite(w: World, acc: Account, type: string): [number, number] | null {
+export function findSite(w: World, acc: Account, type: string): [number, number] | null {
   const def = BUILDING_BY_ID[type];
   const keep = acc.rt.keep;
   let best: [number, number] | null = null, bestY = -1;

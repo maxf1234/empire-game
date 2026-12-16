@@ -343,8 +343,8 @@ test('lords walk through buildings but not walls', () => {
   assert.strictEqual(theirs(gs[0], gs[1]), true, 'enemy gate stays shut');
 });
 
-test('soldiers heal slowly once out of combat', async () => {
-  const { spawnUnit, updateUnits } = await import('../src/server/army');
+test('soldiers heal very slowly in the field and fast at home', async () => {
+  const { spawnUnit, updateUnits, armyOrder } = await import('../src/server/army');
   const { hurtFootman } = await import('../src/server/combat');
   const { w, acc, keep } = setup();
   keep.level = 3;
@@ -354,16 +354,92 @@ test('soldiers heal slowly once out of combat', async () => {
   brk.buildEnd = 0;
   spawnUnit(w, acc, brk, 0);
   const f = [...w.footmen.values()].find(u => u.owner === acc.id)!;
-  hurtFootman(w, f, f.maxHp * 0.5, { kind: 'm', acc: 0, id: 1 });
+  const step = (secs: number) => { for (let i = 0; i < secs * 20; i++) { w.time += 0.05; w.tick++; updateUnits(w); } };
+  // out in the field, far from home
+  const [kx, ky] = w.bcenter(keep);
+  armyOrder(w, acc, 'hold', kx + 700, ky, {}, true);
+  f.x = kx + 700; f.y = ky;
+  hurtFootman(w, f, f.maxHp * 0.6, { kind: 'm', acc: 0, id: 1 });
   const hurt = f.hp;
-  for (let i = 0; i < 20 * 3; i++) { w.time += 0.05; updateUnits(w); }
-  assert.strictEqual(f.hp, hurt, 'no healing right after a hit');
-  for (let i = 0; i < 20 * 10; i++) { w.time += 0.05; updateUnits(w); }
-  assert.ok(f.hp > hurt && f.hp < f.maxHp, `heals slowly (${hurt} -> ${f.hp} of ${f.maxHp})`);
+  step(25);
+  assert.ok(Math.abs(f.hp - hurt) < 0.01, 'no field healing in the first 30 s');
+  step(15);
+  assert.ok(f.hp > hurt && f.hp < hurt + f.maxHp * 0.05, `field healing is a trickle (${hurt.toFixed(0)} -> ${f.hp.toFixed(0)})`);
+  // send them home to heal: they walk back, heal fast, then return to their post
+  assert.strictEqual(armyOrder(w, acc, 'heal', NaN, NaN, {}, true), null);
+  assert.strictEqual(f.order, 'heal');
+  step(40);
+  assert.strictEqual(f.hp, f.maxHp, 'fully healed at home');
+  assert.strictEqual(f.order, 'hold', 'back to the previous order');
+  assert.ok(Math.abs(f.ox - (kx + 700)) < 1, 'same post as before');
 });
 
 test('the realm starts large and grows with each citizen', async () => {
   const { worldRadiusTiles } = await import('../src/shared/constants');
   assert.ok(worldRadiusTiles(0) >= 500, 'big from the start');
   assert.ok(worldRadiusTiles(10) > worldRadiusTiles(0) && worldRadiusTiles(11) >= worldRadiusTiles(10), 'grows with players');
+});
+
+test("stewards from the Steward's Hall walk to work, follow priorities and can be killed", async () => {
+  const { updateStewards, stewardOp, stewardInfo } = await import('../src/server/stewards');
+  const { updateUnits } = await import('../src/server/army');
+  const { hurtFootman } = await import('../src/server/combat');
+  const { UNIT_STEWARD } = await import('../src/shared/defs');
+  const { w, acc, keep } = setup();
+  keep.level = 2;
+  assert.ok(validatePlacement(w, acc, BUILDING_BY_ID.stewardhall, keep.tx + 5, keep.ty), 'locked below Keep level 3');
+  keep.level = 3;
+  const hs = site(w, acc, 'stewardhall', keep.tx + 1, keep.ty + 1, 3, 10)!;
+  assert.strictEqual(placeBuilding(w, acc, 'stewardhall', hs[0], hs[1]), null);
+  const step = (secs: number) => {
+    for (let i = 0; i < secs * 20; i++) {
+      w.time += 0.05; w.tick++;
+      w.rebuildHashes();
+      updateUnits(w); updateStewards(w);
+      if (w.tick % 20 === 0) economyTick(w);
+    }
+  };
+  step(1);
+  assert.strictEqual(acc.stewards?.length || 0, 0, 'no steward until the hall is finished');
+  for (const b of w.buildings.values()) b.buildEnd = 0;
+  step(1);
+  assert.strictEqual(acc.stewards!.length, 1, 'the first steward comes free with the hall');
+  const rec = acc.stewards![0];
+  const f = w.footmen.get(rec.fid)!;
+  assert.strictEqual(f.utype, UNIT_STEWARD);
+  // a second steward needs a bigger hall
+  assert.ok(stewardOp(w, acc, 'hire', {}), 'level 1 hall holds one steward');
+  // only build, with a resources focus and no reserve
+  assert.strictEqual(stewardOp(w, acc, 'set', { id: rec.id, focus: 'resources', jobs: ['build', 'bogus'], reserve: 0 }), null);
+  assert.deepStrictEqual(rec.jobs, ['build']);
+  assert.ok(stewardOp(w, acc, 'set', { id: rec.id, reserve: 0.33 }), 'reserve must be one of the choices');
+  rich(acc);
+  const before = acc.rt.bids.size;
+  const seen = new Set(acc.rt.bids);
+  let far = 0;
+  for (let s = 0; s < 40 * 20; s++) {
+    step(0.05);
+    for (const id of acc.rt.bids) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const b = w.buildings.get(id)!, u = w.footmen.get(rec.fid)!;
+      const [cx, cy] = w.bcenter(b);
+      if (Math.hypot(cx - u.x, cy - u.y) > 3 * TILE) far++;
+    }
+  }
+  assert.ok(acc.rt.bids.size > before, `the steward built something (${before} -> ${acc.rt.bids.size})`);
+  assert.strictEqual(far, 0, 'it only builds where it stands');
+  assert.ok(stewardInfo(w, acc).log.some(l => l.includes('built')), 'its work shows in the log');
+  // the steward must walk to the site: it is never more than a few tiles from where it worked
+  // killed: the record stays and can be rehired
+  hurtFootman(w, w.footmen.get(rec.fid)!, 9999, { kind: 'm', acc: 0, id: 1 });
+  step(0.1);
+  assert.strictEqual(rec.fid, 0, 'slain');
+  assert.strictEqual(stewardInfo(w, acc).list[0].status, 'Slain');
+  assert.strictEqual(stewardOp(w, acc, 'rehire', { id: rec.id }), null);
+  assert.ok(rec.fid && w.footmen.has(rec.fid), 'back at work');
+  assert.strictEqual(rec.focus, 'resources', 'keeps its orders');
+  // stewards are not soldiers
+  const { soldiersOf } = await import('../src/server/army');
+  assert.ok(!soldiersOf(w, acc.id).some(u => u.utype === UNIT_STEWARD));
 });

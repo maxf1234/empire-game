@@ -67,7 +67,7 @@ function barracksOf(w: World, acc: Account): Building[] {
 }
 export function soldiersOf(w: World, accId: number): Footman[] {
   const out: Footman[] = [];
-  for (const f of w.footmen.values()) if (f.owner === accId && f.utype !== UNIT_CART) out.push(f);
+  for (const f of w.footmen.values()) if (f.owner === accId && f.utype < UNIT_CART) out.push(f);   // not caravans or stewards
   return out;
 }
 function queuedPop(w: World, acc: Account): number {
@@ -172,6 +172,7 @@ export function selectUnits(w: World, acc: Account, sel: ArmySel, x: number, y: 
 const ORDER_MSG: Record<UnitOrder, string> = {
   guard: '🏰 return to guard your home', follow: '🚩 follow you', move: '⚔️ march to attack', hold: '📍 hold their ground',
   escort: '🛒 escort your caravans', scout: '🔭 ride out to scout', wander: '🎲 roam the area', spread: '✳️ spread out',
+  heal: '🏥 fall back to heal at home (they return to their orders when healed)',
 };
 
 export function armyOrder(w: World, acc: Account, order: UnitOrder, x: number, y: number, sel: ArmySel = {}, quiet = false): string | null {
@@ -189,7 +190,19 @@ export function armyOrder(w: World, acc: Account, order: UnitOrder, x: number, y
   const units = selectUnits(w, acc, sel, x, y);
   if (!units.length) return 'No soldiers match that selection';
   units.sort((a, b) => a.id - b.id);
+  if (order === 'heal') {
+    if (!healPoints(w, acc).length) return 'You need a Keep or Barracks to heal at';
+    const hurt = units.filter(f => f.hp < f.maxHp);
+    if (!hurt.length) return 'Those soldiers are already at full health';
+    for (const f of hurt) {
+      if (f.order !== 'heal') f.prev = [f.order, f.ox, f.oy];
+      f.order = 'heal'; f.targetKind = ''; f.target = 0; f.nextThink = 0;
+    }
+    if (!quiet) w.toast(acc.id, `${hurt.length} wounded soldier${hurt.length > 1 ? 's' : ''} ${ORDER_MSG.heal}.`, 'info');
+    return null;
+  }
   units.forEach((f, i) => {
+    f.prev = undefined;
     f.order = order;
     f.ox = x; f.oy = y;
     if (order === 'spread') {
@@ -334,8 +347,42 @@ function validPlayerTarget(w: World, p: Player | undefined): p is Player {
   return !!p && p.alive && p.shieldUntil <= w.time && p.cloakUntil <= w.time && !w.isSafe(p.x, p.y);
 }
 
-const HEAL_DELAY = 6;     // s without taking damage before soldiers start to heal
-const HEAL_RATE = 0.01;   // share of max health per second (2% on their lord's land)
+// Healing. In the field it is a trickle that only starts long after the last blow, so a wounded army
+// can't just wait out a fight. At home (next to its own Keep or a Barracks) it is fast: a full heal in
+// about 20 s once nobody has hit them for 5 s. Pulling troops back is the real decision: they are out of
+// the fight for the march home, 20 s of healing and the march back.
+export const FIELD_HEAL_DELAY = 30;   // s without damage before field healing starts
+export const FIELD_HEAL_RATE = 0.003; // share of max health per second (about 5 minutes for a full heal)
+export const BASE_HEAL_DELAY = 5;
+export const BASE_HEAL_RATE = 0.05;   // about 20 s for a full heal
+const BASE_HEAL_RANGE = 4 * TILE;     // how close to the building counts as "home"
+
+/** The lord's Keep and Barracks: where soldiers go to heal. */
+const healCache = new Map<number, { tick: number; list: Building[] }>();
+function healPoints(w: World, acc: Account): Building[] {
+  const c = healCache.get(acc.id);
+  if (c && c.tick === w.tick && c.list.every(b => w.buildings.has(b.id))) return c.list;
+  const out: Building[] = [];
+  healCache.set(acc.id, { tick: w.tick, list: out });
+  for (const id of acc.rt.bids) {
+    const b = w.buildings.get(id);
+    if (b && !b.collapseAt && (b.type === 'keep' || (b.type === 'barracks' && (!b.buildEnd || b.level > 1)))) out.push(b);
+  }
+  return out;
+}
+function nearestHealPoint(w: World, acc: Account, x: number, y: number): Building | null {
+  let best: Building | null = null, bd = Infinity;
+  for (const b of healPoints(w, acc)) { const [cx, cy] = w.bcenter(b); const d = Math.hypot(cx - x, cy - y); if (d < bd) { bd = d; best = b; } }
+  return best;
+}
+export function atHealPoint(w: World, acc: Account, x: number, y: number): boolean {
+  for (const b of healPoints(w, acc)) {
+    const rx = b.tx * TILE, ry = b.ty * TILE;
+    const dx = Math.max(rx - x, 0, x - (rx + b.def.w * TILE)), dy = Math.max(ry - y, 0, y - (ry + b.def.h * TILE));
+    if (Math.hypot(dx, dy) <= BASE_HEAL_RANGE) return true;
+  }
+  return false;
+}
 
 export function updateUnits(w: World) {
   const t = w.time;
@@ -343,17 +390,24 @@ export function updateUnits(w: World) {
   const carts = new Map<number, Footman[]>(), escortIdx = new Map<number, number>(), escortN = new Map<number, number>();
   for (const f of w.footmen.values()) {
     if (f.utype === UNIT_CART) { let l = carts.get(f.owner); if (!l) carts.set(f.owner, l = []); l.push(f); }
-    else if (f.order === 'escort') { const n = escortN.get(f.owner) || 0; escortIdx.set(f.id, n); escortN.set(f.owner, n + 1); }
+    else if (f.utype < UNIT_CART && f.order === 'escort') { const n = escortN.get(f.owner) || 0; escortIdx.set(f.id, n); escortN.set(f.owner, n + 1); }
   }
   for (const f of w.footmen.values()) {
     if (f.utype === UNIT_CART) { updateCart(w, f); continue; }
+    if (f.utype > UNIT_CART) continue;   // stewards run their own logic
     const def = UNITS[f.utype] || UNITS[0];
     const acc = w.accounts.get(f.owner);
     if (!acc) { w.footmen.delete(f.id); continue; }
-    // soldiers slowly heal once they've been out of combat for a few seconds; twice as fast on their lord's land
-    if (f.hp < f.maxHp && t - (f.hurtAt ?? -99) > HEAL_DELAY) {
-      const home = w.territoryOwner(Math.floor(f.x / TILE), Math.floor(f.y / TILE)) === f.owner;
-      f.hp = Math.min(f.maxHp, f.hp + f.maxHp * HEAL_RATE * (home ? 2 : 1) * DT);
+    // healing: fast next to the Keep or a Barracks, a slow trickle anywhere else
+    if (f.hp < f.maxHp) {
+      const quiet = t - (f.hurtAt ?? -999);
+      if (quiet > BASE_HEAL_DELAY && atHealPoint(w, acc, f.x, f.y)) f.hp = Math.min(f.maxHp, f.hp + f.maxHp * BASE_HEAL_RATE * DT);
+      else if (quiet > FIELD_HEAL_DELAY) f.hp = Math.min(f.maxHp, f.hp + f.maxHp * FIELD_HEAL_RATE * DT);
+    }
+    if (f.order === 'heal' && f.hp >= f.maxHp) {
+      // healed: back to what they were doing
+      const [o, px, py] = f.prev || ['guard', 0, 0];
+      f.order = o; f.ox = px; f.oy = py; f.prev = undefined; f.wt = 0; f.targetKind = ''; f.target = 0;
     }
     // anchor: where the unit is supposed to be
     let ax: number, ay: number, aggro = 360, leash = 520;
@@ -381,6 +435,13 @@ export function updateUnits(w: World) {
     } else if (order === 'escort' && cart) {
       const r = 34 + (f.id % 3) * 14;
       ax = cart.x + Math.cos(k) * r; ay = cart.y + Math.sin(k) * r; aggro = 300; leash = 340;
+    } else if (order === 'heal') {
+      const hp = nearestHealPoint(w, acc, f.x, f.y);
+      if (hp) {
+        const [bx, by] = w.bcenter(hp);
+        const r = (hp.def.w * TILE) / 2 + 20 + (f.id % 3) * 12;
+        ax = bx + Math.cos(k) * r; ay = by + Math.sin(k) * r; aggro = 0; leash = 0;
+      } else { ax = f.x; ay = f.y; }
     } else if (order === 'wander' || order === 'scout') {
       const range = order === 'scout' ? 1800 : 450;
       const near = f.wx !== undefined && Math.hypot(f.wx - f.x, f.wy! - f.y) < 30;
@@ -402,11 +463,11 @@ export function updateUnits(w: World) {
         ax = bx + Math.cos(k) * r; ay = by + Math.sin(k) * r;
       } else { ax = f.x; ay = f.y; }
     }
-    const roaming = order === 'wander' || order === 'scout';
+    const roaming = order === 'wander' || order === 'scout' || order === 'heal';
     const travelling = roaming || (order === 'move' && Math.hypot(f.ox - f.x, f.oy - f.y) > 120);
     const hx = travelling ? f.x : ax;  // centre of attention
     const hy = travelling ? f.y : ay;
-    const stance: UnitStance = order === 'scout' ? 'passive' : f.stance || 'aggressive';
+    const stance: UnitStance = order === 'scout' || order === 'heal' ? 'passive' : f.stance || 'aggressive';   // retreating troops don't stop to fight
     const foes = acc.rt.foes;
     const hostile = (id: number) => stance === 'aggressive' || (foes.get(id) || -99) > t - 30;
 

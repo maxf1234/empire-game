@@ -4,6 +4,7 @@ import { updatePlayers, updateProjectiles } from './combat';
 import { updateBuildings } from './buildings';
 import { updateMonsters, spawnTick } from './monsters';
 import { updateUnits } from './army';
+import { updateStewards } from './stewards';
 import { economyTick, rankingTick } from './economy';
 import { updateBots } from './bots';
 import { diplomacyTick, offersTick } from './diplomacy';
@@ -21,6 +22,7 @@ export function step(w: World) {
   updatePlayers(w);
   updateMonsters(w);
   updateUnits(w);
+  updateStewards(w);
   updateProjectiles(w);
   updateBuildings(w);
   if (w.tick % 20 === 0) { economyTick(w); spawnTick(w); eventTick(w); castleTick(w); offersTick(w); }
