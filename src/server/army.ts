@@ -334,6 +334,9 @@ function validPlayerTarget(w: World, p: Player | undefined): p is Player {
   return !!p && p.alive && p.shieldUntil <= w.time && p.cloakUntil <= w.time && !w.isSafe(p.x, p.y);
 }
 
+const HEAL_DELAY = 6;     // s without taking damage before soldiers start to heal
+const HEAL_RATE = 0.01;   // share of max health per second (2% on their lord's land)
+
 export function updateUnits(w: World) {
   const t = w.time;
   // escorts are shared out among their lord's caravans
@@ -347,6 +350,11 @@ export function updateUnits(w: World) {
     const def = UNITS[f.utype] || UNITS[0];
     const acc = w.accounts.get(f.owner);
     if (!acc) { w.footmen.delete(f.id); continue; }
+    // soldiers slowly heal once they've been out of combat for a few seconds; twice as fast on their lord's land
+    if (f.hp < f.maxHp && t - (f.hurtAt ?? -99) > HEAL_DELAY) {
+      const home = w.territoryOwner(Math.floor(f.x / TILE), Math.floor(f.y / TILE)) === f.owner;
+      f.hp = Math.min(f.maxHp, f.hp + f.maxHp * HEAL_RATE * (home ? 2 : 1) * DT);
+    }
     // anchor: where the unit is supposed to be
     let ax: number, ay: number, aggro = 360, leash = 520;
     const owner = w.players.get(f.owner);

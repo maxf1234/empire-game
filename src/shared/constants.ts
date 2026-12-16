@@ -26,12 +26,11 @@ export const DAY_LENGTH = 720;          // s for a full day/night cycle
 export const MAX_LEVEL = 50;
 export const MAX_BUILDING_LEVEL = 5;
 
-// The map grows with the number of citizens of the realm.
-export const AREA_PER_PLAYER = 8000;    // tiles^2
-export const MIN_PLAYERS_FOR_SIZE = 20;
+// The map starts large and grows a little with every citizen of the realm.
+export const BASE_AREA = 800000;        // tiles^2 for an empty realm (about 505 tiles across the radius)
+export const AREA_PER_PLAYER = 8000;    // tiles^2 added per account
 export function worldRadiusTiles(numAccounts: number): number {
-  const n = Math.max(MIN_PLAYERS_FOR_SIZE, numAccounts);
-  return Math.round(Math.sqrt((n * AREA_PER_PLAYER) / Math.PI));
+  return Math.round(Math.sqrt((BASE_AREA + Math.max(0, numAccounts) * AREA_PER_PLAYER) / Math.PI));
 }
 
 export function xpForLevel(level: number): number {

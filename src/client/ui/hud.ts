@@ -412,7 +412,7 @@ export class UI {
     size = Math.round(size);
     if (c.width !== size) { c.width = size; c.height = size; }
     if (!this.minimapImg || this.minimapR !== st.R) {
-      this.minimapImg = renderMinimapTerrain(st, 220);
+      this.minimapImg = renderMinimapTerrain(st, 320);
       this.minimapR = st.R;
     }
     const ctx = c.getContext('2d')!;
@@ -1264,7 +1264,7 @@ function helpHtml(): string {
   <p>Every building needs <b>👷 workers</b> and every soldier a bed: build <b>Houses</b> or production falls. The map is split into <b>regions</b> — Fertile Vales, Old Forests, Stonelands, Iron Hills, Golden Reaches and the rare <b>Crystal Wastes</b>, the only place crystal exists. Your current region shows under the minimap.</p>
   <p><b>Outposts</b> 🚩 can be planted anywhere on the map that isn't someone else's land. Everything produced on an outpost's land is gathered at the outpost 📦 and sent to your Keep by <b>🛒 caravan</b>. Caravans can be ambushed — whoever destroys one steals its cargo — so escort them (Army panel, <b>O</b>). Buildings on your Keep's own land deliver directly.</p>
   <h3>Armies, Doctrines &amp; Diplomacy</h3>
-  <p>Train Spearmen, Archers, Knights and Rams at the Barracks (right-click it). <b>N</b> makes them follow you, <b>J</b> sends them marching to your cursor where they attack anything hostile, <b>P</b> sends them home. Press <b>O</b> for the Army panel: pick a squad and how many of each type, then order them to <b>hold</b> a spot, <b>escort caravans</b>, <b>scout</b> (they never fight and report enemy Keeps), <b>wander</b> an area or <b>spread out</b> as a picket line. Stances: <b>aggressive</b> (attack anyone close), <b>defensive</b> (only those who attacked you) or <b>passive</b>. Each Keep level unlocks a tier of <b>doctrines (K)</b>: Trade, War or Arcane — you can only pick one. <b>Peace pacts (L)</b> make allies of rival lords, but either side may break them with 2 minutes' warning.</p>
+  <p>Train Spearmen, Archers, Knights and Rams at the Barracks (right-click it). Wounded soldiers heal slowly once they're out of combat, faster on your own land. <b>N</b> makes them follow you, <b>J</b> sends them marching to your cursor where they attack anything hostile, <b>P</b> sends them home. Press <b>O</b> for the Army panel: pick a squad and how many of each type, then order them to <b>hold</b> a spot, <b>escort caravans</b>, <b>scout</b> (they never fight and report enemy Keeps), <b>wander</b> an area or <b>spread out</b> as a picket line. Stances: <b>aggressive</b> (attack anyone close), <b>defensive</b> (only those who attacked you) or <b>passive</b>. Each Keep level unlocks a tier of <b>doctrines (K)</b>: Trade, War or Arcane — you can only pick one. <b>Peace pacts (L)</b> make allies of rival lords, but either side may break them with 2 minutes' warning.</p>
   <p>You only see what your lord, soldiers, buildings and allies can see — the rest is <b>fog of war</b>.</p>
   <h3>Death &amp; Plunder</h3>
   <p>When you die you <b>keep your empire</b> but drop <b>75%</b> of the goods you hold; your killer takes 20%. Destroying a Keep still collapses its entire empire. New and respawned players get a 5-minute shield that breaks if they attack.</p>

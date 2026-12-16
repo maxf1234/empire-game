@@ -195,6 +195,7 @@ export interface Footman {
   nextThink: number;
   slowUntil: number;
   swingT: number;
+  hurtAt?: number;       // when it last took damage (soldiers heal once out of combat)
 }
 
 export interface Source { kind: 'p' | 'b' | 'm' | 'f' | 'x'; acc: number; id: number; ability?: boolean; weapon?: boolean; name?: string }

@@ -76,12 +76,15 @@ export class World {
 
   id(): number { return this.nextId++; }
 
+  private announcedR = 0;
   updateRadius() {
+    if (!this.announcedR) this.announcedR = this.R;
     const R = worldRadiusTiles(this.accounts.size);
     if (R > this.R) {
       this.R = R;
       this.terrain.setRadius(R);
-      this.system(`🗺️ The realm expands! New lands have risen from the sea.`);
+      // announce only noticeable growth, not every single tile
+      if (R >= this.announcedR + 8) { this.announcedR = R; this.system(`🗺️ The realm expands! New lands have risen from the sea.`); }
     }
   }
 

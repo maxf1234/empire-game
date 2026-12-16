@@ -108,6 +108,7 @@ export function hurtFootman(w: World, f: Footman, amount: number, src: Source): 
   if (src.acc && w.friendly(src.acc, f.owner)) return 0;
   const dmg = amount * pvpMult(w, src.acc, f.owner);
   f.hp -= dmg;
+  f.hurtAt = w.time;
   provoke(w, f.owner, src);
   w.ev(f.x, f.y - 20, [E.HIT, Math.round(dmg), 1, f.id]);
   if (src.kind === 'p') { f.targetKind = 'p'; f.target = src.acc; breakShield(w, src); }

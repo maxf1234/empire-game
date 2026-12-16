@@ -342,3 +342,28 @@ test('lords walk through buildings but not walls', () => {
   assert.strictEqual(mine(gs[0], gs[1]), false, 'own gate opens');
   assert.strictEqual(theirs(gs[0], gs[1]), true, 'enemy gate stays shut');
 });
+
+test('soldiers heal slowly once out of combat', async () => {
+  const { spawnUnit, updateUnits } = await import('../src/server/army');
+  const { hurtFootman } = await import('../src/server/combat');
+  const { w, acc, keep } = setup();
+  keep.level = 3;
+  const bs = site(w, acc, 'barracks', keep.tx + 1, keep.ty + 1, 3, 9)!;
+  assert.strictEqual(placeBuilding(w, acc, 'barracks', bs[0], bs[1]), null);
+  const brk = [...w.buildings.values()].find(b => b.type === 'barracks')!;
+  brk.buildEnd = 0;
+  spawnUnit(w, acc, brk, 0);
+  const f = [...w.footmen.values()].find(u => u.owner === acc.id)!;
+  hurtFootman(w, f, f.maxHp * 0.5, { kind: 'm', acc: 0, id: 1 });
+  const hurt = f.hp;
+  for (let i = 0; i < 20 * 3; i++) { w.time += 0.05; updateUnits(w); }
+  assert.strictEqual(f.hp, hurt, 'no healing right after a hit');
+  for (let i = 0; i < 20 * 10; i++) { w.time += 0.05; updateUnits(w); }
+  assert.ok(f.hp > hurt && f.hp < f.maxHp, `heals slowly (${hurt} -> ${f.hp} of ${f.maxHp})`);
+});
+
+test('the realm starts large and grows with each citizen', async () => {
+  const { worldRadiusTiles } = await import('../src/shared/constants');
+  assert.ok(worldRadiusTiles(0) >= 500, 'big from the start');
+  assert.ok(worldRadiusTiles(10) > worldRadiusTiles(0) && worldRadiusTiles(11) >= worldRadiusTiles(10), 'grows with players');
+});

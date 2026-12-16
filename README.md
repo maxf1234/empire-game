@@ -100,6 +100,12 @@ The button then appears on the sign-in and sign-up screens. The server verifies 
 
 ## Game design summary
 
+### The world
+
+* **Size:** the realm starts about 505 tiles from the Royal Town to the coast and grows a little with every new account (new land rises along the coast; nothing already built moves).
+* **Terrain:** everything but deep water can be crossed. Lords slow down on rough ground: forests 82%, hills 88%, mountains 75%, snowy peaks 70%, shallows 50%.
+* **Buildings don't block lords or soldiers;** walls do, and gates only open for their owner and allies.
+
 ### Economy and buildings
 
 * **Resources:** gold, wood, stone, food, iron, crystal and ⚡power.
@@ -125,6 +131,7 @@ The button then appears on the sign-in and sign-up screens. The server verifies 
   * Monsters get stronger toward the world's edge.
   * Towers defend territory automatically.
 * **Armies:** Barracks train Spearmen, Archers, Knights and Battering Rams. Each needs population and food upkeep.
+  * Soldiers heal slowly after 6 seconds out of combat: 1% of their health per second, 2% on their lord's own land.
   * The **Army panel (O)** selects a squad and how many of each unit type. You can form up to 5 squads plus a reserve. The selected soldiers closest to the target take the order.
   * Orders:
     * follow
