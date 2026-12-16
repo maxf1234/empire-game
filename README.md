@@ -126,7 +126,7 @@ The button then appears on the sign-in and sign-up screens. The server verifies 
   * The first steward is free. The hall holds one steward per hall level, so each upgrade allows one more (300 gold for the second, 600 for the third, and so on).
   * Each steward has a **focus** (Balanced, Resources, Secure, Expand or Upgrade) that picks which buildings it prefers, an **ordered job list** (repair, build, upgrade, train soldiers) that you can reorder or trim, and a **reserve** (0–75% of storage) it never spends below.
   * Stewards walk to a building and must stand next to it to work. They flee to the Keep when hit and can be killed. A slain steward can be rehired for 200 gold with the same settings.
-* **Growing:** upgrade any building (right-click it, or hover it and press **U**). **Outposts** 🚩 can be planted anywhere on the map that isn't someone else's land, and claim new land around themselves. Each Keep level allows one more.
+* **Growing:** upgrade any building (right-click it, or hover it and press **U**). Clicking a building shows its reach on the map: a tower's firing range, a Keep or outpost's land, and where your soldiers heal fast. Hovering a tower shows a faint outline of its range. **Outposts** 🚩 can be planted anywhere on the map that isn't someone else's land, and claim new land around themselves. Each Keep level allows one more.
 
 ### Combat and progression
 

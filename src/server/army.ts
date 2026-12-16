@@ -3,7 +3,7 @@ import { TILE, DT, PLAYER_RADIUS } from '../shared/constants';
 import {
   UNITS, UNIT_BY_ID, UNIT_CART, levelMult, canAfford, payCost, armyCap, RES, emptyRes, Res, costValue,
   TECH_BY_ID, TECH_TIERS, TECHS, DEPOT_RANGE,
-} from '../shared/defs';
+  HEAL_HOME_TILES } from '../shared/defs';
 import { moveCircle } from '../shared/physics';
 import { E } from '../shared/protocol';
 import type { World } from './world';
@@ -355,7 +355,7 @@ export const FIELD_HEAL_DELAY = 30;   // s without damage before field healing s
 export const FIELD_HEAL_RATE = 0.003; // share of max health per second (about 5 minutes for a full heal)
 export const BASE_HEAL_DELAY = 5;
 export const BASE_HEAL_RATE = 0.05;   // about 20 s for a full heal
-const BASE_HEAL_RANGE = 4 * TILE;     // how close to the building counts as "home"
+const BASE_HEAL_RANGE = HEAL_HOME_TILES * TILE;     // how close to the building counts as "home"
 
 /** The lord's Keep and Barracks: where soldiers go to heal. */
 const healCache = new Map<number, { tick: number; list: Building[] }>();

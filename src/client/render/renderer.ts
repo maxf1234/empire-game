@@ -1,7 +1,7 @@
 import { TILE, DAY_LENGTH, SAFE_RADIUS_TILES, F_SHIELD, F_CLOAK, F_IRONSKIN, F_CROWN, F_TRAITOR, F_DEAD, F_RECALL,
   F_WARCRY, F_BOUNTY, F_REVOLT_TARGET, F_HASTE, F_SLOW, F_PILLAGE,
   BF_CONSTRUCTING, BF_DISABLED, BF_UNPOWERED, BF_BLACKOUT, BF_COLLAPSING, BF_CUTOFF, BF_STOCK, BF_UNSTAFFED } from '../../shared/constants';
-import { PROJ_TYPES, BuildingDef, CLASS_BY_ID, MONSTERS, claimRadius, UNIT_CART } from '../../shared/defs';
+import { PROJ_TYPES, BuildingDef, CLASS_BY_ID, MONSTERS, claimRadius, UNIT_CART, turretRange, HEAL_HOME_TILES } from '../../shared/defs';
 import { smoothstep, hash2 } from '../../shared/noise';
 import type { GameState, CBuilding } from '../state';
 import { TerrainRenderer, TreeObj } from './terrain';
@@ -269,6 +269,7 @@ export class Renderer {
 
     // overlays in world space but above lighting
     ctx.setTransform(z * this.dpr, 0, 0, z * this.dpr, (this.W / 2 - this.cam.x * z + shx) * this.dpr, (this.H / 2 - this.cam.y * z + shy) * this.dpr);
+    this.drawRanges(ctx, v);
     this.drawNameplates(ctx, v);
     this.drawBuildingOverlays(ctx, v);
     fx.drawTexts(ctx);
@@ -619,6 +620,59 @@ export class Renderer {
     ctx.fillRect(x - w / 2, y, w * k, 4);
     ctx.fillStyle = 'rgba(255,255,255,0.25)';
     ctx.fillRect(x - w / 2, y, w * k, 1.5);
+  }
+
+  /** Reach circles for the building you clicked (towers, territory, healing zone); a faint one for a hovered tower. */
+  drawRanges(ctx: CanvasRenderingContext2D, v: ViewState) {
+    const st = this.st;
+    const ring = (x: number, y: number, r: number, col: string, fill: number, dash: number[], width: number, label?: string, rect?: [number, number]) => {
+      const [cr, cg, cb] = hexToRgb(col);
+      // a circle, or (for the healing zone) the building's footprint grown by r with rounded corners
+      const path = () => {
+        ctx.beginPath();
+        if (rect) ctx.roundRect(x - rect[0] / 2 - r, y - rect[1] / 2 - r, rect[0] + 2 * r, rect[1] + 2 * r, r);
+        else ctx.arc(x, y, r, 0, Math.PI * 2);
+      };
+      const top = rect ? r + rect[1] / 2 : r;
+      if (fill > 0) {
+        const R = top;
+        const g = ctx.createRadialGradient(x, y, R * 0.2, x, y, R);
+        g.addColorStop(0, `rgba(${cr},${cg},${cb},${fill * 0.35})`); g.addColorStop(1, `rgba(${cr},${cg},${cb},${fill})`);
+        ctx.fillStyle = g; path(); ctx.fill();
+      }
+      ctx.strokeStyle = `rgba(${cr},${cg},${cb},0.9)`; ctx.lineWidth = width; ctx.setLineDash(dash);
+      ctx.lineDashOffset = -this.time * 12;
+      path(); ctx.stroke();
+      ctx.setLineDash([]); ctx.lineDashOffset = 0;
+      if (label) {
+        ctx.font = 'bold 12px Georgia, serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        const tw = ctx.measureText(label).width + 12, ly = y - top - 2;
+        ctx.fillStyle = 'rgba(20,14,8,0.8)'; ctx.fillRect(x - tw / 2, ly - 9, tw, 18);
+        ctx.fillStyle = `rgb(${cr},${cg},${cb})`; ctx.fillText(label, x, ly);
+      }
+    };
+    const draw = (b: CBuilding, full: boolean) => {
+      const W = b.def.w * TILE, H = b.def.h * TILE;
+      const cx = b.tx * TILE + W / 2, cy = b.ty * TILE + H / 2;
+      const mine = b.owner === st.myId;
+      const friendly = mine || st.friendly(b.owner, st.myId);
+      const ownCol = st.infos.get(b.owner)?.color || '#ffd77a';
+      if (b.def.turret) {
+        const r = turretRange(b.def.turret, b.level);
+        const col = friendly ? '#ffd77a' : '#ff5a4a';
+        ring(cx, cy - H * 0.35, r, col, full ? 0.14 : 0, full ? [] : [6, 6], full ? 2.5 : 1.5, full ? `🎯 Range ${Math.round(r / TILE)} tiles` : undefined);
+      }
+      if (!full) return;
+      const claim = claimRadius(b.type, b.level);
+      if (claim) ring(cx, cy, claim * TILE, ownCol, 0, [10, 8], 2, b.def.turret ? undefined : `🚩 Land ${claim} tiles`);
+      if (mine && (b.type === 'keep' || (b.type === 'barracks' && !(b.flags & BF_CONSTRUCTING)))) {
+        ring(cx, cy, HEAL_HOME_TILES * TILE, '#6ee08a', 0.08, [4, 6], 2, '🏥 Soldiers heal fast here', [W, H]);
+      }
+    };
+    const sel = v.selected ? st.buildings.get(v.selected) : undefined;
+    if (sel) draw(sel, true);
+    const hov = v.hover && v.hover !== v.selected ? st.buildings.get(v.hover) : undefined;
+    if (hov?.def.turret) draw(hov, false);
   }
 
   drawGhost(ctx: CanvasRenderingContext2D, g: Ghost) {

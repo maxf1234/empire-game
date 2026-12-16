@@ -165,6 +165,10 @@ export function upgradeTime(def: BuildingDef, toLevel: number): number {
   return Math.round(def.buildTime * (0.6 + 0.4 * toLevel));
 }
 export function levelMult(level: number): number { return 1 + 0.5 * (level - 1); }
+/** A turret's reach in pixels: +4% per level above 1. */
+export function turretRange(td: TurretDef, level: number): number { return td.range * (1 + 0.04 * (level - 1)); }
+/** Soldiers within this many tiles of their Keep or a finished Barracks heal fast. */
+export const HEAL_HOME_TILES = 4;
 export function hpMult(level: number): number { return 1 + 0.35 * (level - 1); }
 export function keepRadius(level: number): number { return 10 + 3 * (level - 1); } // tiles
 export function outpostRadius(level: number): number { return 6 + 2 * (level - 1); } // tiles

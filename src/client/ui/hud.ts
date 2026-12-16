@@ -3,6 +3,7 @@ import {
   CLASSES, CONSUMABLES, Cost, canAfford, costString, upgradeCost, levelMult, hpMult, keepRadius, outpostRadius, maxOutposts, ruleMatches, scaleCost, FORGE_MAX, FORGE_NAMES, FORGE_BONUS, forgeCost,
   CLASS_BY_ID, MONSTERS, PLAYER_COLORS, Res, UNITS, UNIT_BY_ID, keepTrickle, TECHS, TECH_TIERS, MATERIALS, forgeMats, DEPOT_RANGE,
   RARITIES, RELIC_SLOTS, RELIC_BAG, relicName, relicIcon, affixText, relicStats, Relic, STEWARD_FOCI, STEWARD_JOBS, STEWARD_RESERVES,
+  turretRange,
 } from '../../shared/defs';
 import { TILE, CLAN_COST, MAX_CLAN, SAFE_RADIUS_TILES, MAX_BUILDING_LEVEL, BF_CONSTRUCTING, BF_CUTOFF, BF_STOCK, BF_UNSTAFFED } from '../../shared/constants';
 import { T, TILE_INFO, REGION_TYPES, regionAt } from '../../shared/terrain';
@@ -786,7 +787,7 @@ export class UI {
     }
     if (b.def.power > 0) stats.push(`⚡ +${Math.round(b.def.power * lm)} power`);
     else if (b.def.power < 0) stats.push(`⚡ uses ${Math.round(-b.def.power * (1 + 0.25 * (b.level - 1)))}`);
-    if (b.def.turret) stats.push(`🎯 ${Math.round(b.def.turret.dmg * lm)} dmg, range ${Math.round(b.def.turret.range * (1 + 0.04 * (b.level - 1)))}`);
+    if (b.def.turret) stats.push(`🎯 ${Math.round(b.def.turret.dmg * lm)} dmg, range ${Math.round(turretRange(b.def.turret, b.level) / TILE)} tiles (shown on the map)`);
     if (b.def.storage) stats.push(`📦 +${fmt((b.def.storage.gold || 0) * lm)} gold storage`);
     if (b.type === 'keep') stats.push(`🧺 peddlers slowly bring ${RES.filter(k => keepTrickle(k, b.level)).map(k => RES_INFO[k].icon).join('')} you don't produce yourself (rate shown in the top bar)`);
     if (b.type === 'keep') stats.push(`🗺️ territory radius ${keepRadius(b.level)} tiles · ${maxOutposts(b.level)} outposts allowed`);
@@ -1225,7 +1226,7 @@ export class UI {
       if (def.rule === 'wind') info = `⚡ +${Math.round(def.power * y)}${y > 1 ? ' (hill bonus!)' : ''}`;
     } else if (def.prod) info = RES.filter(k => def.prod![k]).map(k => `${RES_INFO[k].icon} +${def.prod![k]!.toFixed(1)}/s`).join(' ');
     else if (def.power > 0) info = `⚡ +${def.power}`;
-    else if (def.turret) info = `🎯 range ${def.turret.range}`;
+    else if (def.turret) info = `🎯 range ${Math.round(def.turret.range / TILE)} tiles`;
     else info = def.name;
     if (def.prod) {
       const rt = REGION_TYPES[regionAt(tx, ty, st.seed).type];

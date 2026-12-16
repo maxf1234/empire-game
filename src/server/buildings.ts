@@ -2,7 +2,7 @@ import { TILE, DT, PLAYER_RADIUS, SAFE_RADIUS_TILES, MAX_BUILDING_LEVEL } from '
 import {
   BUILDING_BY_ID, BuildingDef, CLASS_BY_ID, canAfford, payCost, scaleCost, upgradeCost, buildingValue, levelMult, hpMult,
   ruleMatches, costValue, upgradeTime, keepRadius, outpostRadius, maxOutposts, FOOTMAN, Cost, RES,
-} from '../shared/defs';
+  turretRange } from '../shared/defs';
 import { T, TILE_INFO } from '../shared/terrain';
 import { distToRect } from '../shared/physics';
 import { E, BOOM } from '../shared/protocol';
@@ -272,7 +272,7 @@ function fireTurret(w: World, b: Building, owner: Account) {
   const cy = cy0 - b.def.h * TILE * 0.35;
   const src: Source = { kind: 'b', acc: b.owner, id: b.id };
   const dmg = td.dmg * levelMult(b.level) * (1 + CLASS_BY_ID[owner.cls].turret) * mods(owner).turret;
-  const range = td.range * (1 + 0.04 * (b.level - 1));
+  const range = turretRange(td, b.level);
   if (td.siege) {
     let best: Building | null = null, bestD = range;
     for (const o of w.buildingsInRect(cx - range, cy - range, cx + range, cy + range)) {
