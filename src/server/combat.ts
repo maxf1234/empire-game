@@ -498,7 +498,7 @@ export function updatePlayers(w: World) {
     }
     if (!p.bot) {
       const inp = p.inputQ.shift();
-      if (p.inputQ.length > 6) p.inputQ.splice(0, p.inputQ.length - 3);
+      if (p.inputQ.length > 4) p.inputQ.splice(0, p.inputQ.length - 2);   // never let movement fall far behind
       if (inp) {
         [p.mx, p.my] = keysToVector(inp.k);
         p.angle = inp.a;

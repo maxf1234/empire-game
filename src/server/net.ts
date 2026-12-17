@@ -111,6 +111,14 @@ export class Net {
     }
   }
 
+  /** server load for the ping readout: [average, worst] tick ms over the last ~5 s */
+  load: [number, number] = [0, 0];
+  private ldSum = 0; private ldMax = 0; private ldN = 0;
+  noteTick(ms: number) {
+    this.ldSum += ms; this.ldN++; if (ms > this.ldMax) this.ldMax = ms;
+    if (this.ldN >= 100) { this.load = [+(this.ldSum / this.ldN).toFixed(1), +this.ldMax.toFixed(1)]; this.ldSum = 0; this.ldN = 0; this.ldMax = 0; }
+  }
+
   refillBudgets() { for (const c of this.conns) c.msgBudget = Math.min(80, c.msgBudget + 4); }
 
   err(c: Conn, text: string | null) { if (text) this.send(c, { t: 'toast', text, kind: 'bad' }); }
@@ -345,7 +353,7 @@ export class Net {
       void this.authMsg(c, msg);
       return;
     }
-    if (msg.t === 'ping') return this.send(c, { t: 'pong', c: msg.c, tm: w.time });
+    if (msg.t === 'ping') return this.send(c, { t: 'pong', c: msg.c, tm: w.time, ld: this.load });
     const acc = c.acc;
     if (!acc) return;
     const p = w.players.get(acc.id);
@@ -710,7 +718,8 @@ export class Net {
     const w = this.w;
     for (const c of this.conns) {
       if (!c.acc || c.ws.readyState !== 1) continue;
-      if (c.ws.bufferedAmount > 2_000_000) continue; // slow client: skip frames rather than balloon memory
+      // a slow or stalled connection: skip world updates until its queue drains, so delays can't pile up
+      if (c.ws.bufferedAmount > 64_000) continue;
       this.snapshot(c);
       if (w.tick % ME_EVERY === 0) this.sendMe(c);
       if (w.tick % 40 === 0) { this.sendLeaderboard(c); this.sendMinimap(c); }

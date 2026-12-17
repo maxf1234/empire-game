@@ -100,6 +100,7 @@ setInterval(() => {
     net.flush();
     const dt = performance.now() - t0;
     if (dt > TICK_MS) slowTicks++;
+    net.noteTick(dt);
     acc -= TICK_MS;
     n++;
   }

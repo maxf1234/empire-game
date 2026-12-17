@@ -217,8 +217,9 @@ export class UI {
     }
     $('toasts').appendChild(t);
     if (kind === 'bad') audio.play('error');
-    setTimeout(() => t.classList.add('fade'), 4200);
-    setTimeout(() => t.remove(), 5000);
+    const stay = 4200 + Math.max(0, text.length - 90) * 45;   // long messages stay up long enough to read
+    setTimeout(() => t.classList.add('fade'), stay);
+    setTimeout(() => t.remove(), stay + 800);
     while ($('toasts').children.length > 6) $('toasts').firstChild!.remove();
   }
 
@@ -393,8 +394,14 @@ export class UI {
     } else { const rb2 = $('region'); if (rb2 && rb2.textContent) rb2.textContent = ''; }
     if (performance.now() - this.lastPerf > 1000) {
       this.lastPerf = performance.now();
-      const fps = Math.round(gfx.fps), ping = Math.round(conn.rtt);
-      $('perf').innerHTML = `<span class="${fps < 30 ? 'bad' : ''}">${fps} fps</span> · <span class="${ping > 200 ? 'bad' : ''}">${ping} ms ping</span> · 🎨 ${['Low', 'Medium', 'High'][gfx.level]}`;
+      const fps = Math.round(gfx.fps), ping = Math.round(conn.netRtt >= 0 ? conn.netRtt : conn.rtt), busy = Math.round(conn.busy);
+      const srv = conn.srv;
+      $('perf').innerHTML = `<span class="${fps < 30 ? 'bad' : ''}">${fps} fps</span> · <span class="${ping > 200 ? 'bad' : ''}">${ping} ms ping</span>`
+        + (busy > 100 ? ` · <span class="bad">device slow (+${busy} ms)</span>` : '')
+        + (srv.avg > 20 ? ` · <span class="bad">server busy ${Math.round(srv.avg)} ms</span>` : '')
+        + (gfx.software ? ' · <span class="bad">no graphics card</span>' : '') + ` · 🎨 ${['Low', 'Medium', 'High'][gfx.level]}`;
+      $('perf').title = `Frames per second: ${fps}. Network round trip: ${ping} ms (connection and distance to the server). `
+        + `Extra wait for this device to be free: ${busy} ms.${gfx.software ? ' This browser is drawing without the graphics card: turn on hardware acceleration in its settings.' : ''} Server work per tick: ${srv.avg} ms average, ${srv.max} ms worst (of 50). Graphics: ${GFX_LABEL[gfx.mode]}.`;
     }
     if (me.upk > 0 && me.res.gold < 5 && me.inc.gold < 0) lines.push(`<span class="bad">💸 Can't pay upkeep — buildings are decaying!</span>`);
     const sb = $('status');

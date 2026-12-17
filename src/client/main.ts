@@ -25,6 +25,7 @@ let inGame = false;
 initAuth();
 
 conn.on('kicked', m => { if (m.logout) return logout(); inGame = false; alert(m.text); location.reload(); });
+let softTipShown = false;
 conn.on('welcome', m => {
   state.init(m.id, m.seed, m.R, m.name);
   renderer.terrain.clear();
@@ -32,6 +33,11 @@ conn.on('welcome', m => {
   renderer.cam.x = m.x; renderer.cam.y = m.y;
   history.length = 0;
   inGame = true;
+  gfx.warmup();
+  if (gfx.software && !softTipShown) {
+    softTipShown = true;
+    setTimeout(() => ui.toast('🐢 Your browser is drawing without your graphics card, which makes the game slow. Turn on hardware acceleration — Chrome/Edge: Settings → System → "Use graphics acceleration when available"; Firefox: Settings → General → Performance — then restart the browser.', 'bad'), 4000);
+  }
   $('login').classList.add('hidden');
   $('hud').classList.remove('hidden');
   if (m.isNew) setTimeout(() => { if (ui.panel !== 'away') ui.open('help'); }, 600);   // the away report wins
@@ -266,13 +272,11 @@ for (let i = 1; i <= 9; i++) input.on(String(i), () => {
 });
 
 // ------------------------------------------------------------------ main loop
-let last = performance.now();
+let last = performance.now(), lastDrawn = performance.now(), pendingDt = 0;
 function frame(now: number) {
   requestAnimationFrame(frame);
-  const raw = (now - last) / 1000;
-  const dt = Math.min(0.1, raw);
+  const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  if (inGame) gfx.frame(raw);
   if (!inGame) { drawLoginBackdrop(dt); return; }
   accT += dt;
   let steps = 0;
@@ -324,7 +328,13 @@ function frame(now: number) {
   const hoverId = state.occ.get(state.tkey(Math.floor(mw.x / TILE), Math.floor(mw.y / TILE))) || 0;
   canvas.style.cursor = ui.buildType ? 'cell' : hoverId ? 'pointer' : 'crosshair';
   const view: ViewState = { me: meView, mouseWorld: touch.enabled && !ui.buildType && meView ? { x: meView.x, y: meView.y } : mw, ghost, selected: ui.panel === 'building' ? ui.selected : 0, hover: hoverId, showTerritory: input.keys.has('t'), camTarget: ui.camTarget(), marks: ui.marks() };
-  renderer.render(dt, view);
+  pendingDt += dt;
+  if (gfx.shouldDraw(now)) {
+    const t0 = performance.now();
+    renderer.render(Math.min(0.1, pendingDt), view);
+    gfx.frame((now - lastDrawn) / 1000, performance.now() - t0);
+    pendingDt = 0; lastDrawn = now;
+  }
   ui.update();
   audio.updateMusic(renderer.night);
 }

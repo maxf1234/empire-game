@@ -131,7 +131,9 @@ The button then appears on the sign-in and sign-up screens. The server verifies 
 ### Performance
 
 * **Graphics quality (🎨 button):** Auto, High, Medium or Low. Auto starts at High (Medium on phones and tablets) and steps down whenever the game runs below about 40 frames per second. Medium skips cloud shadows, sun rays and some full-screen colour effects and draws at normal resolution; Low also skips cast shadows, glows, dust and splashes and draws at reduced resolution.
-* The small line next to Chat shows your frame rate, your ping (connection delay) and the current graphics level. Low fps means the graphics are too heavy for the device; high ping means a slow or distant connection.
+* The small line next to Chat shows your frame rate, your ping and the current graphics level. The ping is measured on a background thread, so it is the real network delay even when the device is busy. Low fps means the device can't keep up with the graphics; high ping means a slow or distant connection. Hover it for details, including the server's own load.
+* On Low the game draws at most 30 frames a second, leaving a weak device time to keep up with the server.
+* If the browser is drawing without the graphics card (hardware acceleration off or unavailable), the game starts at Low, shows "no graphics card" and a tip on how to turn acceleration on.
 * Network messages are compressed (about 7 times less data).
 
 ### Combat and progression
