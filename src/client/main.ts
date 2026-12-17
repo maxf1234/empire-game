@@ -1,3 +1,4 @@
+import { gfx } from './render/quality';
 import { fx } from './render/fx';
 import { DT, PLAYER_SPEED, PLAYER_RADIUS, TILE, keysToVector, F_DEAD, SAFE_RADIUS_TILES } from '../shared/constants';
 import { BUILDING_BY_ID } from '../shared/defs';
@@ -268,8 +269,10 @@ for (let i = 1; i <= 9; i++) input.on(String(i), () => {
 let last = performance.now();
 function frame(now: number) {
   requestAnimationFrame(frame);
-  const dt = Math.min(0.1, (now - last) / 1000);
+  const raw = (now - last) / 1000;
+  const dt = Math.min(0.1, raw);
   last = now;
+  if (inGame) gfx.frame(raw);
   if (!inGame) { drawLoginBackdrop(dt); return; }
   accT += dt;
   let steps = 0;

@@ -1,3 +1,4 @@
+import { gfx, GFX_LABEL } from '../render/quality';
 import {
   BUILDINGS, BUILDING_BY_ID, BuildingDef, RES, RES_INFO, WEAPONS, WEAPON_BY_ID, ARMORS, ARMOR_BY_ID, ABILITIES, ABILITY_BY_ID,
   CLASSES, CONSUMABLES, Cost, canAfford, costString, upgradeCost, levelMult, hpMult, keepRadius, outpostRadius, maxOutposts, ruleMatches, scaleCost, FORGE_MAX, FORGE_NAMES, FORGE_BONUS, forgeCost,
@@ -55,6 +56,7 @@ export class UI {
   peek: { x: number; y: number; until: number } | null = null;
   pingMode = false;
   questOpen = true;
+  private lastPerf = 0;
   away: { secs: number; gain: Record<string, number>; log: string[] } | null = null;
   clanChat: string[] = [];
   tradeTo = 0;
@@ -86,6 +88,14 @@ export class UI {
     $('menu-map').onclick = () => this.toggleBigMap();
     $('menu-sound').onclick = () => { audio.toggleMute(); this.updateSoundBtn(); };
     $('menu-music').onclick = () => { audio.toggleMusic(); this.updateSoundBtn(); };
+    $('menu-gfx').onclick = () => {
+      const m = gfx.cycle();
+      this.updateGfxBtn();
+      this.toast(m === 'auto' ? '🎨 Graphics: Auto — lowers detail by itself if the game runs slowly' : `🎨 Graphics: ${GFX_LABEL[m]}`);
+    };
+    this.updateGfxBtn();
+    const prevChange = gfx.onChange;
+    gfx.onChange = () => { prevChange?.(); this.updateGfxBtn(); };
     $('panel-close').onclick = () => this.close();
     $('minimap').onclick = () => this.toggleBigMap();
     const bm = $<HTMLCanvasElement>('bigmapc');
@@ -116,6 +126,11 @@ export class UI {
   updateSoundBtn() {
     $('menu-sound').textContent = audio.muted ? '🔇' : '🔊';
     $('menu-music').style.opacity = audio.musicOn ? '1' : '0.4';
+  }
+  updateGfxBtn() {
+    const now = ['Low', 'Medium', 'High'][gfx.level];
+    $('menu-gfx').title = `Graphics quality: ${GFX_LABEL[gfx.mode]}${gfx.mode === 'auto' ? ` (now ${now})` : ''} — click to change`;
+    $('menu-gfx').style.opacity = gfx.level === 2 ? '1' : gfx.level === 1 ? '0.75' : '0.5';
   }
   updateChatCh() {
     const b = $('chat-ch');
@@ -376,6 +391,11 @@ export class UI {
       const rtxt = `${rt2.icon} ${r.name} — ${rt2.name} · ${rt2.desc}`;
       if (rb2 && rb2.textContent !== rtxt) rb2.textContent = rtxt;
     } else { const rb2 = $('region'); if (rb2 && rb2.textContent) rb2.textContent = ''; }
+    if (performance.now() - this.lastPerf > 1000) {
+      this.lastPerf = performance.now();
+      const fps = Math.round(gfx.fps), ping = Math.round(conn.rtt);
+      $('perf').innerHTML = `<span class="${fps < 30 ? 'bad' : ''}">${fps} fps</span> · <span class="${ping > 200 ? 'bad' : ''}">${ping} ms ping</span> · 🎨 ${['Low', 'Medium', 'High'][gfx.level]}`;
+    }
     if (me.upk > 0 && me.res.gold < 5 && me.inc.gold < 0) lines.push(`<span class="bad">💸 Can't pay upkeep — buildings are decaying!</span>`);
     const sb = $('status');
     const sh = lines.slice(0, 3).join('<br>');
@@ -396,6 +416,13 @@ export class UI {
         `<div class="lbr ${e.id === st.myId ? 'me' : ''}"><span class="rk">${i === 0 ? '👑' : i + 1}</span><span class="dot" style="background:${esc(e.color)}"></span><span class="nm">${e.clan ? `[${esc(e.clan)}] ` : ''}${esc(e.name)}</span><span class="nw">${fmt(e.nw)}</span>${e.bounty ? `<span class="bty">🎯${fmt(e.bounty)}</span>` : ''}</div>`).join('');
       const lb = $('lbmini');
       if (lb.innerHTML !== h) lb.innerHTML = h;
+    }
+    // keep the side menu clear of the minimap, region name and leaderboard above it
+    if (!document.body.classList.contains('touch')) {
+      const tr = $('topright').getBoundingClientRect();
+      const top = Math.max(330, Math.round(tr.bottom + 8)) + 'px';
+      const mn = $('menu');
+      if (mn.style.top !== top) { mn.style.top = top; mn.style.maxHeight = `calc(100vh - ${parseInt(top) + 10}px)`; }
     }
 
     const now = performance.now();

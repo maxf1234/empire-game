@@ -85,6 +85,10 @@ input { font-family: inherit; }
 #minimap { display: block; width: 180px; height: 180px; margin: 0 auto; cursor: pointer; border-radius: 50%; box-shadow: 0 0 0 3px rgba(20,14,8,0.9), 0 4px 20px rgba(0,0,0,0.6); background: #10202e; }
 #region { margin-top: 6px; text-align: center; font-size: 11px; color: #e8d6a8; text-shadow: 0 1px 2px #000; max-width: 200px; }
 #region:empty { display: none; }
+#perf { position: fixed; left: 118px; bottom: 16px; z-index: 5; pointer-events: auto; font-size: 10px; color: #a8916a; text-shadow: 0 1px 2px #000; font-family: sans-serif; }
+#perf .bad { color: #ff7a6a; }
+body.touch #perf { left: auto; right: 8px; bottom: auto; top: 4px; }
+#perf:empty { display: none; }
 #lbmini { margin-top: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-size: 12px; }
 .lbh { color: var(--gold); font-weight: bold; margin-bottom: 3px; }
 .lbh .online { float: right; color: #8d7d63; font-weight: normal; font-size: 10px; margin-top: 2px; }

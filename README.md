@@ -128,6 +128,12 @@ The button then appears on the sign-in and sign-up screens. The server verifies 
   * Stewards walk to a building and must stand next to it to work. They flee to the Keep when hit and can be killed. A slain steward can be rehired for 200 gold with the same settings.
 * **Growing:** upgrade any building (right-click it, or hover it and press **U**). Clicking a building shows its reach on the map: a tower's firing range, a Keep or outpost's land, and where your soldiers heal fast. Hovering a tower shows a faint outline of its range. **Outposts** 🚩 can be planted anywhere on the map that isn't someone else's land, and claim new land around themselves. Each Keep level allows one more.
 
+### Performance
+
+* **Graphics quality (🎨 button):** Auto, High, Medium or Low. Auto starts at High (Medium on phones and tablets) and steps down whenever the game runs below about 40 frames per second. Medium skips cloud shadows, sun rays and some full-screen colour effects and draws at normal resolution; Low also skips cast shadows, glows, dust and splashes and draws at reduced resolution.
+* The small line next to Chat shows your frame rate, your ping (connection delay) and the current graphics level. Low fps means the graphics are too heavy for the device; high ping means a slow or distant connection.
+* Network messages are compressed (about 7 times less data).
+
 ### Combat and progression
 
 * **Combat:** 11 weapons, 5 armors, 13 abilities, potions and fire bombs.

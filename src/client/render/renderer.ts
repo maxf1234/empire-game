@@ -7,6 +7,7 @@ import type { GameState, CBuilding } from '../state';
 import { TerrainRenderer, TreeObj } from './terrain';
 import { buildingSprite, buildingDynamic, treeSprite, drawCharacter, drawMonster, drawProjectile, drawCart, drawRam, drawKnightRider, drawSteward, shade, SPRITE_PAD, SPRITE_TOP, hexToRgb } from './sprites';
 import { fx } from './fx';
+import { gfx } from './quality';
 import { Atmosphere } from './atmos';
 import { T } from '../../shared/terrain';
 
@@ -61,6 +62,7 @@ export class Renderer {
   time = 0;
   night = 0;
   private smokeTimer = 0;
+  private vignette: HTMLCanvasElement | null = null;
 
   constructor(public canvas: HTMLCanvasElement, public st: GameState) {
     this.ctx = canvas.getContext('2d', { alpha: false })!;
@@ -70,10 +72,12 @@ export class Renderer {
     this.cloud = this.makeCloud();
     this.resize();
     window.addEventListener('resize', () => this.resize());
+    gfx.onChange = () => this.resize();
   }
 
   resize() {
-    this.dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    this.dpr = gfx.pixelRatio();
+    this.vignette = null;
     this.W = window.innerWidth; this.H = window.innerHeight;
     this.canvas.width = Math.round(this.W * this.dpr);
     this.canvas.height = Math.round(this.H * this.dpr);
@@ -147,7 +151,7 @@ export class Renderer {
     const A = this.atmos;
     A.beginShadows(this.cam.x, this.cam.y, z);
     const rain = A.rain;
-    if (rain > 0.05) this.rainSplashes(x0, y0, x1, y1, rain, terr);
+    if (rain > 0.05 && gfx.level > 0) this.rainSplashes(x0, y0, x1, y1, rain, terr);
 
     // selection ring under building
     const drawables: Drawable[] = [];
@@ -261,7 +265,7 @@ export class Renderer {
     this.spawnAmbient(dt, x0, y0, x1, y1);
 
     if (v.ghost) this.drawGhost(ctx, v.ghost);
-    this.drawClouds(ctx, x0, y0, x1, y1);
+    if (gfx.level === 2) this.drawClouds(ctx, x0, y0, x1, y1);
     this.drawLighting(ctx, x0, y0, x1, y1, v, rt);
     this.drawFog(ctx, x0, y0, x1, y1, v);
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -276,7 +280,7 @@ export class Renderer {
     this.drawWorldEdge(ctx);
     if (v.marks?.length) this.drawMarksWorld(ctx, v.marks);
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    this.drawVignette(ctx);
+    if (gfx.level > 0) this.drawVignette(ctx);
     if (v.marks?.length) this.drawMarkArrows(ctx, v.marks);
   }
 
@@ -736,7 +740,7 @@ export class Renderer {
     const night = this.night, dusk = duskAmount(st.serverNow());
     const z = this.cam.zoom;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    if (dusk > 0.01) {
+    if (dusk > 0.01 && gfx.level > 0) {
       ctx.globalCompositeOperation = 'soft-light';
       ctx.fillStyle = `rgba(255,120,40,${dusk * 0.45})`;
       ctx.fillRect(0, 0, this.W, this.H);
@@ -786,7 +790,7 @@ export class Renderer {
     ctx.drawImage(L, 0, 0, this.W, this.H);
     // warm glows
     ctx.globalCompositeOperation = 'lighter';
-    for (const [x, y, r, i] of lights) {
+    if (gfx.level > 0) for (const [x, y, r, i] of lights) {
       const s = this.worldToScreen(x, y);
       const sr = r * z * 0.45;
       const g = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, sr);
@@ -859,9 +863,17 @@ export class Renderer {
   }
 
   drawVignette(ctx: CanvasRenderingContext2D) {
-    const g = ctx.createRadialGradient(this.W / 2, this.H / 2, Math.min(this.W, this.H) * 0.45, this.W / 2, this.H / 2, Math.max(this.W, this.H) * 0.75);
-    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.4)');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, this.W, this.H);
+    // painted once per screen size at quarter resolution, then stretched
+    if (!this.vignette) {
+      const c = document.createElement('canvas'), W = Math.ceil(this.W / 4), H = Math.ceil(this.H / 4);
+      c.width = W; c.height = H;
+      const v = c.getContext('2d')!;
+      const g = v.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.45, W / 2, H / 2, Math.max(W, H) * 0.75);
+      g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.4)');
+      v.fillStyle = g; v.fillRect(0, 0, W, H);
+      this.vignette = c;
+    }
+    ctx.drawImage(this.vignette, 0, 0, this.W, this.H);
   }
 
   spawnAmbient(dt: number, x0: number, y0: number, x1: number, y1: number) {
@@ -869,14 +881,14 @@ export class Renderer {
     if (this.smokeTimer < 0.15) return;
     this.smokeTimer = 0;
     // drifting leaves in daylight
-    if (this.night < 0.5 && Math.random() < 0.5) {
+    if (gfx.level > 0 && this.night < 0.5 && Math.random() < 0.5) {
       fx.spawn({ x: x0 + Math.random() * (x1 - x0), y: y0 + Math.random() * (y1 - y0), vx: 30 + Math.random() * 20, vy: 10, life: 4, max: 4, size: 1.8, kind: 0, color: Math.random() < 0.5 ? '#7ab040' : '#c0a040', drag: 1 });
     }
   }
 
   /** Little puffs of dust under walking feet (none in the rain or on water). */
   dust(x: number, y: number, rain: number) {
-    if (rain > 0.3 || Math.random() > 0.12) return;
+    if (rain > 0.3 || gfx.level === 0 || Math.random() > 0.12) return;
     const k = this.st.terrain.tile(Math.floor(x / TILE), Math.floor(y / TILE));
     if (k === T.WATER || k === T.DEEP) return;
     const col = k === T.SAND ? 'rgba(220,200,150,0.5)' : k === T.SNOW ? 'rgba(240,245,255,0.6)' : k === T.ROAD ? 'rgba(170,150,120,0.5)' : 'rgba(150,130,90,0.4)';

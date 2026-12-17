@@ -1,6 +1,7 @@
 // Atmosphere: sun-cast shadows, cloud shadows, weather (rain, storms, lightning),
 // god rays, time-of-day colour grading and water sparkles. Everything is derived from
 // server time, so every player sees the same sun and the same storms.
+import { gfx } from './quality';
 import { DAY_LENGTH } from '../../shared/constants';
 import { valueNoise, hash2, smoothstep } from '../../shared/noise';
 
@@ -98,7 +99,7 @@ export class Atmosphere {
       this.bolt = { pts, life: 0.25 };
     }
     // rain drops live in screen space
-    const want = Math.floor(this.rain * this.W * this.H / 2600);
+    const want = Math.floor(this.rain * this.W * this.H / 2600 * (gfx.level === 2 ? 1 : gfx.level === 1 ? 0.6 : 0.3));
     while (this.drops.length < want) this.drops.push(this.newDrop(true));
     if (this.drops.length > want) this.drops.length = want;
     const wind = 120 + this.rain * 160;
@@ -123,7 +124,7 @@ export class Atmosphere {
 
   /** Shadow of a sprite standing on the ground line (baseX, baseY); (ox, oy) is where the sprite's top-left is drawn relative to that point. */
   castSprite(spr: HTMLCanvasElement, baseX: number, baseY: number, ox: number, oy: number, scale = 1, sway = 0) {
-    if (this.sun.alpha < 0.01) return;
+    if (this.sun.alpha < 0.01 || gfx.level === 0) return;
     const c = this.sctx;
     c.save();
     c.translate(baseX, baseY);
@@ -135,7 +136,7 @@ export class Atmosphere {
 
   /** Shadow of a small upright figure (player, soldier, monster) of the given height. */
   castFigure(x: number, y: number, r: number, h: number) {
-    if (this.sun.alpha < 0.01) return;
+    if (this.sun.alpha < 0.01 || gfx.level === 0) return;
     const c = this.sctx;
     const dx = this.sun.sx * h * 0.5, dy = this.sun.sy * h * 0.5;
     c.beginPath();
@@ -146,7 +147,7 @@ export class Atmosphere {
   /** Lay the shadow layer over the ground (screen space). */
   compositeShadows(ctx: CanvasRenderingContext2D) {
     const a = this.sun.alpha * (1 - 0.7 * this.rain);
-    if (a < 0.01) return;
+    if (a < 0.01 || gfx.level === 0) return;
     ctx.globalAlpha = a;
     ctx.drawImage(this.shadow, 0, 0, this.W, this.H);
     ctx.globalAlpha = 1;
@@ -154,7 +155,7 @@ export class Atmosphere {
 
   /** Soft shadows of the clouds sliding over the land (world space). */
   drawCloudShadows(ctx: CanvasRenderingContext2D, cloud: HTMLCanvasElement, x0: number, y0: number, x1: number, y1: number, time: number, day: number) {
-    if (day < 0.1) return;
+    if (day < 0.1 || gfx.level < 2) return;
     if (!this.darkCloud) {
       const d = document.createElement('canvas');
       d.width = cloud.width; d.height = cloud.height;
@@ -183,7 +184,7 @@ export class Atmosphere {
 
   /** Twinkling sun glints on open water (world space). `isWater(tx, ty)` tests a tile. */
   drawWaterSparkles(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number, tile: number, time: number, day: number, isWater: (tx: number, ty: number) => boolean) {
-    if (day < 0.3) return;
+    if (day < 0.3 || gfx.level === 0) return;
     const a = day * (1 - this.rain) * 0.9;
     if (a < 0.05) return;
     const tx0 = Math.floor(x0 / tile), tx1 = Math.ceil(x1 / tile), ty0 = Math.floor(y0 / tile), ty1 = Math.ceil(y1 / tile);
@@ -210,23 +211,29 @@ export class Atmosphere {
   drawSky(ctx: CanvasRenderingContext2D, time: number, night: number) {
     const W = this.W, H = this.H, s = this.sun, r = this.rain;
     // time-of-day grade: rosy dawn, warm noon, cooler late afternoon
-    if (s.k >= 0) {
+    if (s.k >= 0 && gfx.level > 0) {
       const dawn = smoothstep(0.25, 0, s.k), noon = 1 - Math.abs(s.k - 0.5) * 2;
       ctx.globalCompositeOperation = 'soft-light';
       if (dawn > 0.01) { ctx.fillStyle = `rgba(255,150,170,${0.35 * dawn})`; ctx.fillRect(0, 0, W, H); }
       if (noon > 0.01) { ctx.fillStyle = `rgba(255,230,170,${0.22 * noon * (1 - r)})`; ctx.fillRect(0, 0, W, H); }
     }
     // rain: wash the colours out and darken
-    if (r > 0.01) {
-      ctx.globalCompositeOperation = 'saturation';
-      ctx.fillStyle = `rgba(128,128,128,${0.45 * r})`;
+    if (r > 0.01 && gfx.level === 0) {
+      // cheap version: a plain grey-blue veil
+      ctx.fillStyle = `rgba(70,80,100,${0.35 * r})`;
       ctx.fillRect(0, 0, W, H);
+    } else if (r > 0.01) {
+      if (gfx.level === 2) {
+        ctx.globalCompositeOperation = 'saturation';
+        ctx.fillStyle = `rgba(128,128,128,${0.45 * r})`;
+        ctx.fillRect(0, 0, W, H);
+      }
       ctx.globalCompositeOperation = 'multiply';
       ctx.fillStyle = `rgba(${Math.round(255 - 110 * r)},${Math.round(255 - 95 * r)},${Math.round(255 - 70 * r)},1)`;
       ctx.fillRect(0, 0, W, H);
     }
     // god rays when the sun is low and the sky is clear
-    if (s.k >= 0 && s.low > 0.55 && r < 0.4) {
+    if (s.k >= 0 && s.low > 0.55 && r < 0.4 && gfx.level === 2) {
       const k = smoothstep(0.55, 0.9, s.low) * (1 - r / 0.4) * (1 - night);
       ctx.globalCompositeOperation = 'screen';
       const ang = Math.atan2(-s.sy, -s.sx);                      // rays come from the sun

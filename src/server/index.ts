@@ -54,7 +54,11 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 8192 });
+// compress larger messages (snapshots, private state): far less data on slow or mobile connections
+const wss = new WebSocketServer({
+  server, path: '/ws', maxPayload: 8192,
+  perMessageDeflate: { threshold: 256, zlibDeflateOptions: { level: 3, memLevel: 7 }, concurrencyLimit: 8 },
+});
 const net = new Net(w, wss);
 
 /** Admin reset: back up the save, then start a fresh world (optionally keeping everyone's login). */
