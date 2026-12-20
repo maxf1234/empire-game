@@ -1,7 +1,7 @@
 import { gfx } from './render/quality';
 import { fx } from './render/fx';
 import { DT, PLAYER_SPEED, PLAYER_RADIUS, TILE, keysToVector, F_DEAD, SAFE_RADIUS_TILES } from '../shared/constants';
-import { BUILDING_BY_ID } from '../shared/defs';
+import { BUILDING_BY_ID, WEAPON_BY_ID } from '../shared/defs';
 import { TILE_INFO } from '../shared/terrain';
 import { moveCircle } from '../shared/physics';
 import { state } from './state';
@@ -106,6 +106,7 @@ function reconcile() {
   }
 }
 
+let localAttackReady = 0;
 function fixedStep() {
   const k = input.moveBits() | (touch.enabled ? touch.moveBits() : 0);
   const mw = renderer.screenToWorld(input.mouseX, input.mouseY);
@@ -114,6 +115,18 @@ function fixedStep() {
   seq++;
   conn.send({ t: 'in', s: seq, k, a: +aim.toFixed(3), f: fire });
   pred.a = aim;
+  // show your own attack at once instead of a round trip later (the server still decides the hit)
+  if (fire && myAlive() && state.me && Math.hypot(pred.x, pred.y) >= SAFE_RADIUS_TILES * TILE) {
+    const wd = WEAPON_BY_ID[state.me.weapon] || WEAPON_BY_ID.sword;
+    const now = state.renderTime();
+    if (now >= localAttackReady) {
+      localAttackReady = now + wd.rate;
+      const p = state.players.get(state.myId);
+      if (p) p.swingStart = now;
+      state.predSwingUntil = now + Math.max(0.6, wd.rate);
+      if (wd.kind === 'melee') audio.play('swing', 0.8);
+    }
+  }
   pred.prevX = pred.x; pred.prevY = pred.y;
   if (myAlive() && state.me) {
     const [vx, vy] = keysToVector(k);

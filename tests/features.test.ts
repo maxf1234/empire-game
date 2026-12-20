@@ -480,3 +480,25 @@ test('travelling soldiers glide round walls and shores instead of snagging', asy
     assert.ok(ok, `got round the ${name}`);
   }
 });
+
+test('bunched-up inputs from a jittery connection are caught up, not lost or doubled', async () => {
+  const { updatePlayers } = await import('../src/server/combat');
+  const { keysToVector } = await import('../src/shared/constants');
+  const w = new World(4242);
+  const acc = w.createAccount('Runner', 'x', 'x', '', 'knight', '');
+  const p = w.spawnPlayer(acc, {} as never);
+  // somewhere open, away from the town, with nothing to bump into
+  p.x = 60 * TILE; p.y = 0; w.blockFor = () => () => false; w.speed = () => 100;   // flat, open ground
+  const x0 = p.x, sp = w.speed(p) * 0.05;
+  // 60 inputs of "right" (k=8 or whichever bit means right): send them in bursts of 1–6 with gaps
+  const right = [1, 2, 4, 8].find(k => keysToVector(k)[0] > 0)!;
+  let seq = 0, sent = 0;
+  for (let tick = 0; tick < 200; tick++) {
+    if (sent < 60 && tick % 5 === 0) { const n = Math.min(60 - sent, 1 + (tick % 6)); for (let i = 0; i < n; i++) p.inputQ.push({ s: ++seq, k: right, a: 0, f: false }); sent += n; }
+    w.time += 0.05; w.tick++;
+    updatePlayers(w);
+  }
+  assert.strictEqual(p.inputQ.length, 0, 'the queue drained');
+  assert.strictEqual(p.lastSeq, 60);
+  assert.ok(Math.abs(p.x - (x0 + 60 * sp)) < 1e-6, `moved exactly 60 steps (${((p.x - x0) / sp).toFixed(2)})`);
+});

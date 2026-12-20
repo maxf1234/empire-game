@@ -496,24 +496,36 @@ export function updatePlayers(w: World) {
       if (t >= p.respawnAt) respawn(w, p);
       continue;
     }
+    // inputs that arrived bunched up (an uneven connection) are caught up two per tick rather than
+    // thrown away, so the server never drifts from what the player's screen predicted
+    let steps = 1;
     if (!p.bot) {
-      const inp = p.inputQ.shift();
-      if (p.inputQ.length > 4) p.inputQ.splice(0, p.inputQ.length - 2);   // never let movement fall far behind
-      if (inp) {
-        [p.mx, p.my] = keysToVector(inp.k);
-        p.angle = inp.a;
-        p.firing = inp.f;
-        p.lastSeq = inp.s;
-      } else if (!p.conn) {
-        p.mx = p.my = 0; p.firing = false;
-      }
+      if (p.inputQ.length > 12) p.inputQ.splice(0, p.inputQ.length - 4);   // hopelessly behind (a long stall)
+      steps = p.inputQ.length > 2 ? 2 : 1;
     }
-    if (p.mx || p.my) {
-      const sp = w.speed(p) * DT;
-      [p.x, p.y] = moveCircle(p.x, p.y, PLAYER_RADIUS, p.mx * sp, p.my * sp, w.blockFor(p.id));
-      const lim = (w.R - 2) * TILE;
-      const d = Math.hypot(p.x, p.y);
-      if (d > lim) { p.x *= lim / d; p.y *= lim / d; }
+    for (let st = 0; st < steps; st++) {
+      let go = true;
+      if (!p.bot) {
+        const inp = p.inputQ.shift();
+        // a connected player moves only by the inputs that arrived: a late one is caught up later,
+        // so guessing ahead now would move them twice
+        if (!inp && p.conn) go = false;
+        if (inp) {
+          [p.mx, p.my] = keysToVector(inp.k);
+          p.angle = inp.a;
+          p.firing = inp.f;
+          p.lastSeq = inp.s;
+        } else if (!p.conn) {
+          p.mx = p.my = 0; p.firing = false;
+        }
+      }
+      if (go && (p.mx || p.my)) {
+        const sp = w.speed(p) * DT;
+        [p.x, p.y] = moveCircle(p.x, p.y, PLAYER_RADIUS, p.mx * sp, p.my * sp, w.blockFor(p.id));
+        const lim = (w.R - 2) * TILE;
+        const d = Math.hypot(p.x, p.y);
+        if (d > lim) { p.x *= lim / d; p.y *= lim / d; }
+      }
     }
     if (p.healUntil > t) p.hp = Math.min(p.maxHp, p.hp + p.healRate * DT);
     const regen = relicBonus(p.acc).regen;

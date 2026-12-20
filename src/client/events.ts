@@ -33,7 +33,7 @@ function handle(st: GameState, ev: QueuedEvent, myPos: { x: number; y: number } 
       if (isMe) fx.shake = Math.min(10, fx.shake + 3);
       break;
     }
-    case E.SWING: audio.play('swing', v * 0.8); break;
+    case E.SWING: if (!(d[1] === 0 && d[2] === st.myId)) audio.play('swing', v * 0.8); break;   // your own swing already sounded when you clicked
     case E.BOOM: {
       const r = d[1], style = d[2];
       fx.explosion(x, y, r, style);

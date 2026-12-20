@@ -115,6 +115,8 @@ export class GameState {
   lastSnapT = 0;
   ackSeq = 0;
   serverMe: { x: number; y: number } | null = null;
+  /** until when your own swings are drawn from your clicks rather than from the server */
+  predSwingUntil = 0;
   occDirty = true;
   buildingsVersion = 0;
 
@@ -199,7 +201,8 @@ export class GameState {
       }
       p.it.push(tm, x, y, a100 / 100);
       p.hp = hp; p.maxHp = maxHp; p.flags = flags; p.weapon = weapon; p.seen = tm;
-      if (swingAge < 999) { const s = tm - swingAge / 100; if (Math.abs(s - p.swingStart) > 0.05) p.swingStart = s; }
+      // your own swing was already shown when you clicked: don't replay it a round trip later
+      if (swingAge < 999 && !(id === this.myId && this.renderTime() < this.predSwingUntil)) { const s = tm - swingAge / 100; if (Math.abs(s - p.swingStart) > 0.05) p.swingStart = s; }
       if (id === this.myId) this.serverMe = { x, y };
     }
     for (const id of this.players.keys()) if (!seenP.has(id)) this.players.delete(id);
