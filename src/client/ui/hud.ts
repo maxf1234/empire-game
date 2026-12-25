@@ -6,12 +6,12 @@ import {
   RARITIES, RELIC_SLOTS, RELIC_BAG, relicName, relicIcon, affixText, relicStats, Relic, STEWARD_FOCI, STEWARD_JOBS, STEWARD_RESERVES,
   turretRange,
 } from '../../shared/defs';
-import { TILE, CLAN_COST, MAX_CLAN, SAFE_RADIUS_TILES, MAX_BUILDING_LEVEL, BF_CONSTRUCTING, BF_CUTOFF, BF_STOCK, BF_UNSTAFFED } from '../../shared/constants';
+import { TILE, CLAN_COST, MAX_CLAN, SAFE_RADIUS_TILES, MAX_BUILDING_LEVEL, BF_CONSTRUCTING, BF_CUTOFF, BF_STOCK, BF_UNSTAFFED, STYLES } from '../../shared/constants';
 import { T, TILE_INFO, REGION_TYPES, regionAt } from '../../shared/terrain';
 import type { GameState, CBuilding } from '../state';
 import { conn } from '../net';
 import { audio } from '../audio';
-import { buildingSprite } from '../render/sprites';
+import { buildingSprite, drawCharacter } from '../render/sprites';
 import { renderMinimapTerrain } from '../render/terrain';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -31,7 +31,7 @@ export function fmt(n: number): string {
 function fmtRate(n: number): string { const s = Math.abs(n) >= 10 ? n.toFixed(0) : n.toFixed(1); return (n >= 0 ? '+' : '') + s; }
 function mmss(s: number) { s = Math.max(0, Math.floor(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
 
-export type PanelKind = 'build' | 'shop' | 'clan' | 'help' | 'ranks' | 'building' | 'account' | 'forge' | 'tech' | 'diplo' | 'army' | 'relics' | 'away' | null;
+export type PanelKind = 'build' | 'shop' | 'clan' | 'help' | 'ranks' | 'building' | 'account' | 'forge' | 'tech' | 'diplo' | 'army' | 'relics' | 'away' | 'style' | null;
 export interface Mark { x: number; y: number; kind: string; t: number; text: string }
 const EVENT_ICONS = ['🐉', '💰', '☄️'];
 const EVENT_NAMES = ['Ember Dragon', 'Merchant Convoy', 'Fallen Star'];
@@ -71,6 +71,7 @@ export class UI {
     $('menu-ranks').onclick = () => this.toggle('ranks');
     $('menu-help').onclick = () => this.toggle('help');
     $('menu-account').onclick = () => this.toggle('account');
+    $('menu-style').onclick = () => this.toggle('style');
     $('menu-army').onclick = () => this.toggle('army');
     $('menu-tech').onclick = () => this.toggle('tech');
     $('menu-diplo').onclick = () => this.toggle('diplo');
@@ -545,6 +546,7 @@ export class UI {
       case 'shop': title.textContent = '🛒 Shop & Market'; body.innerHTML = this.shopHtml(); this.bindShop(body); break;
       case 'clan': title.textContent = '🛡️ Clan'; body.innerHTML = this.clanHtml(); this.bindClan(body); break;
       case 'help': title.textContent = '📜 How to Play'; body.innerHTML = helpHtml(); break;
+      case 'style': title.textContent = '🏛️ Civilisation Style'; body.innerHTML = this.styleHtml(); this.bindStyle(body); break;
       case 'account': title.textContent = '👤 Account'; body.innerHTML = this.accountHtml(); this.bindAccount(body); break;
       case 'forge': title.textContent = '⚒️ Forge'; body.innerHTML = this.forgeHtml(); this.bindForge(body); break;
       case 'army': title.textContent = '🪖 Army'; body.innerHTML = this.armyHtml(); this.bindArmy(body); break;
@@ -580,11 +582,12 @@ export class UI {
   }
 
   iconFor(def: BuildingDef): string {
-    const color = this.st.infos.get(this.st.myId)?.color || '#ffffff';
-    const key = def.id + color;
+    const mine = this.st.infos.get(this.st.myId);
+    const color = mine?.color || '#ffffff', style = mine?.style;
+    const key = def.id + color + (style || '');
     let url = this.iconCache.get(key);
     if (!url) {
-      const spr = buildingSprite(def.id, def.w, def.h, 1, color);
+      const spr = buildingSprite(def.id, def.w, def.h, 1, color, style);
       const c = document.createElement('canvas');
       c.width = 64; c.height = 64;
       const ctx = c.getContext('2d')!;
@@ -1192,6 +1195,41 @@ export class UI {
       <button id="alogout">Sign out</button> <button id="alogoutall" class="danger">Sign out everywhere</button>`;
     return h;
   }
+  stylePreviews = new Map<string, string>();
+  /** A little picture of a style: its level-3 Keep with the lord standing in front. */
+  stylePreview(style: string, color: string, cls: string): string {
+    const key = style + color + cls;
+    let url = this.stylePreviews.get(key);
+    if (url) return url;
+    const c = document.createElement('canvas');
+    c.width = 150; c.height = 130;
+    const ctx = c.getContext('2d')!;
+    const spr = buildingSprite('keep', 3, 3, 3, color, style);
+    const k = 110 / spr.height;
+    ctx.drawImage(spr, (150 - spr.width * k) / 2 - 18, 2, spr.width * k, spr.height * k);
+    drawCharacter(ctx, 118, 104, Math.PI / 2, { color, armor: 3, cls, weapon: 0, swing: -1, walk: 0, moving: false, scale: 1.2, skin: 0, style, lord: true });
+    url = c.toDataURL();
+    this.stylePreviews.set(key, url);
+    return url;
+  }
+
+  styleHtml(): string {
+    const mine = this.st.infos.get(this.st.myId);
+    const cur = mine?.style || 'medieval', color = mine?.color || '#4a90d9', cls = this.st.me?.cls || 'knight';
+    let h = `<div class="note small">Choose how your realm looks to everyone: your buildings, your lord and your soldiers. It's only for looks, it's free, and you can switch any time.</div><div class="style-grid">`;
+    for (const s of STYLES) {
+      h += `<button class="style-card${s.id === cur ? ' on' : ''}" data-style="${s.id}"><img src="${this.stylePreview(s.id, color, cls)}" alt=""><b>${s.icon} ${s.name}${s.id === cur ? ' ✓' : ''}</b><span class="small">${s.desc}</span></button>`;
+    }
+    return h + '</div>';
+  }
+
+  bindStyle(body: HTMLElement) {
+    body.querySelectorAll<HTMLElement>('[data-style]').forEach(el => el.onclick = () => {
+      conn.send({ t: 'style', id: el.dataset.style });
+      audio.play('click');
+    });
+  }
+
   bindAccount(body: HTMLElement) {
     if (!this.account) return;
     const q = <T extends HTMLElement = HTMLInputElement>(s: string) => body.querySelector<T>(s);
@@ -1343,6 +1381,8 @@ function helpHtml(): string {
   <p><b>Outposts</b> 🚩 claim a circle of new land anywhere you like — next to gold veins, crystal or rivers far from home. Each Keep level allows one more outpost, and if an outpost falls, its land goes with it.</p>
   <h3>Steward's Hall 🧑‍💼</h3>
   <p>At Keep level 3, build a <b>Steward's Hall</b> to get a steward: a manager who repairs, builds, upgrades and trains for you. Right-click the hall to set each steward's <b>focus</b> (resources, security, expansion, upgrades), the <b>order of jobs</b> it does and a <b>reserve</b> it won't spend below. Each hall level holds one more steward. Stewards must walk to a building to work on it, and enemies can kill them — rehire a slain one at the hall.</p>
+  <h3>Civilisation Styles 🏛️</h3>
+  <p>Press 🏛️ in the side menu to choose how your realm looks to everyone: <b>Medieval</b> castles, an <b>Egyptian</b> pyramid with temples and obelisks (your lord walks as a winged god), a <b>Modern</b> glass-tower HQ with wind turbines and soldiers in camo, or an <b>Eastern</b> pagoda castle with torii gates and a samurai lord. It changes looks only, never strength. It's free and you can switch any time.</p>
   <h3>The Forge</h3>
   <p>Build a <b>Blacksmith</b> and press <b>G</b>. Forge weapons the shop doesn't sell (Crossbow, Fire Staff, Warhammer, the life-stealing <b>Runeblade</b>, the chain-lightning <b>Stormbow</b>) and temper any weapon from +1 up to <b>+5 Legendary</b> (+10% damage per level). Higher tiers need a higher-level Blacksmith.</p>
   <p>Everything you own sits in a persistent world that runs 24/7, even while you're offline, so defend it with towers, walls, footmen and allies. Your buildings only produce while you're in the realm: offline, nothing is produced and no upkeep is paid.</p>

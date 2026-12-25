@@ -398,3 +398,12 @@ body.touch #lbmini, body.touch #region { display: none; }
 #panel-body .stjob button { padding: 1px 5px; font-size: 10px; }
 #panel-body .stjob button:disabled { opacity: 0.3; }
 #panel-body button.stadd { background: none; border-style: dashed; color: #c9b48a; }
+
+/* civilisation style picker */
+.style-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 8px; }
+.style-card { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px; text-align: center; cursor: pointer;
+  background: rgba(30,24,16,0.7); border: 1px solid #5a4a30; border-radius: 6px; color: inherit; font: inherit; }
+.style-card img { width: 150px; height: 130px; image-rendering: auto; }
+.style-card:hover { border-color: #c9a227; }
+.style-card.on { border-color: #ffd34d; box-shadow: 0 0 0 1px #ffd34d inset; background: rgba(70,56,20,0.75); }
+.style-card .small { opacity: 0.8; line-height: 1.25; }

@@ -48,6 +48,8 @@ export interface Account {
   token: string;
   cls: string;
   color: string;
+  /** cosmetic civilisation style (STYLES); absent = medieval */
+  style?: string;
   res: Res;
   weapons: string[];
   weapon: string;

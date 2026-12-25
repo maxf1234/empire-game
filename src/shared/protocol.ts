@@ -16,7 +16,7 @@ export const E = {
 export const BOOM = { FIRE: 0, CANNON: 1, METEOR: 2, FROST: 3, BOMB: 4, SHRINE: 5, MAGIC: 6, BOULDER: 7 } as const;
 
 export interface PlayerInfo {
-  id: number; name: string; color: string; cls: string; clan: string | null; armor: number; level: number; bot?: boolean; title?: string;
+  id: number; name: string; color: string; cls: string; clan: string | null; armor: number; level: number; bot?: boolean; title?: string; style?: string;
 }
 
 export interface LeaderEntry { id: number; name: string; clan: string | null; nw: number; kills: number; level: number; bounty: number; color: string; online: boolean }

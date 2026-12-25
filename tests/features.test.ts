@@ -502,3 +502,37 @@ test('bunched-up inputs from a jittery connection are caught up, not lost or dou
   assert.strictEqual(p.lastSeq, 60);
   assert.ok(Math.abs(p.x - (x0 + 60 * sp)) < 1e-6, `moved exactly 60 steps (${((p.x - x0) / sp).toFixed(2)})`);
 });
+
+test('a civilisation style is chosen, validated, shown to others, kept across a restart, and bots get one', async () => {
+  const { Net } = await import('../src/server/net');
+  const { serialize, load } = await import('../src/server/persistence');
+  const { ensureBots } = await import('../src/server/bots');
+  const { STYLE_IDS } = await import('../src/shared/constants');
+  const { writeFileSync, mkdtempSync } = await import('fs');
+  const { tmpdir } = await import('os');
+  const { join } = await import('path');
+  const w = new World(77);
+  const net = new Net(w, { on() {} } as any);
+  const sent: any[] = [];
+  (net as any).send = (_c: unknown, m: unknown) => sent.push(m);
+  (net as any).sendMe = () => {};
+  const acc = w.createAccount('Ramses', 'x', 'y', 'tok', 'knight', '#d94a4a');
+  const c: any = { acc, knownInfo: new Map() };
+  assert.strictEqual(net.playerInfo(acc).style, undefined, 'medieval is the default and is not sent');
+  const v0 = acc.rt.infoVer;
+  net.handle(c, { t: 'style', id: 'egyptian' });
+  assert.strictEqual(acc.style, 'egyptian');
+  assert.ok(acc.rt.infoVer > v0, 'other players are told about the change');
+  assert.strictEqual(net.playerInfo(acc).style, 'egyptian');
+  net.handle(c, { t: 'style', id: 'martian' });
+  assert.strictEqual(acc.style, 'egyptian', 'unknown styles are refused');
+  assert.ok(sent.some(m => m.t === 'toast' && m.kind === 'bad'));
+  const dir = mkdtempSync(join(tmpdir(), 'emp-'));
+  writeFileSync(join(dir, 'w.json'), serialize(w));
+  const w2 = load(join(dir, 'w.json'))!;
+  assert.strictEqual(w2.accounts.get(acc.id)!.style, 'egyptian', 'the style survives a restart');
+  ensureBots(w, 8);
+  const botStyles = new Set([...w.accounts.values()].filter(a => a.bot).map(a => a.style));
+  for (const s of botStyles) assert.ok(STYLE_IDS.includes(s!));
+  assert.ok(botStyles.size >= 3, 'bots show off a mix of styles');
+});

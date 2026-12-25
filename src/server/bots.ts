@@ -1,6 +1,6 @@
 // AI lords that inhabit the realm so it never feels empty. They settle,
 // build economies, hunt monsters, defend their land and raid rivals.
-import { TILE, PLAYER_RADIUS, SAFE_RADIUS_TILES } from '../shared/constants';
+import { TILE, PLAYER_RADIUS, SAFE_RADIUS_TILES, STYLE_IDS } from '../shared/constants';
 import {
   BUILDING_BY_ID, CLASSES, WEAPON_BY_ID, WEAPONS, ARMORS, ARMOR_BY_ID, ABILITY_BY_ID, canAfford, upgradeCost,
   keepRadius, PLAYER_COLORS, RES, forgeCost, TECH_TIERS, TECHS, UNIT_BY_ID,
@@ -28,6 +28,8 @@ export const PLAN: [string, number][] = [
 
 export function ensureBots(w: World, count: number) {
   const bots = [...w.accounts.values()].filter(a => a.bot);
+  // older bots predate styles: give each a fixed one so the realm shows its variety
+  for (const a of bots) if (!a.style) a.style = STYLE_IDS[(a.id * 3 + 1) % STYLE_IDS.length];
   let i = bots.length;
   while (bots.length < count) {
     let name = '';
@@ -39,6 +41,7 @@ export function ensureBots(w: World, count: number) {
     const cls = CLASSES[Math.floor(Math.random() * CLASSES.length)].id;
     const acc = w.createAccount(name, '', '', '', cls, PLAYER_COLORS[(i * 7 + 3) % PLAYER_COLORS.length], true);
     acc.shieldLeft = 0;
+    acc.style = STYLE_IDS[(i * 3 + 1) % STYLE_IDS.length];
     bots.push(acc);
     i++;
   }

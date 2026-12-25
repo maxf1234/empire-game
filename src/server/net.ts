@@ -4,7 +4,7 @@ import type { IncomingMessage } from 'http';
 import {
   TILE, VIEW_HALF_W, VIEW_HALF_H, BUILDING_SNAPSHOT_EVERY, ME_EVERY, xpForLevel,
   F_SHIELD, F_CLOAK, F_IRONSKIN, F_HASTE, F_SLOW, F_CROWN, F_TRAITOR, F_DEAD, F_RECALL, F_WARCRY, F_BOUNTY,
-  F_REVOLT_TARGET, F_PILLAGE, BF_CONSTRUCTING, BF_DISABLED, BF_UNPOWERED, BF_BLACKOUT, BF_COLLAPSING, BF_CUTOFF, BF_STOCK, BF_UNSTAFFED, MAX_LEVEL,
+  F_REVOLT_TARGET, F_PILLAGE, BF_CONSTRUCTING, BF_DISABLED, BF_UNPOWERED, BF_BLACKOUT, BF_COLLAPSING, BF_CUTOFF, BF_STOCK, BF_UNSTAFFED, MAX_LEVEL, STYLE_IDS,
 } from '../shared/constants';
 import {
   WEAPON_INDEX, ARMOR_INDEX, BUILDING_INDEX, CLASS_BY_ID, ARMOR_BY_ID, RES, keepRadius, upgradeTime, UNIT_CART,
@@ -401,6 +401,11 @@ export class Net {
       case 'pact': this.err(c, pactOp(w, acc, String(msg.op), msg.id ?? msg.name)); this.sendMe(c); return;
       case 'forge': this.err(c, forgeWeapon(w, acc, String(msg.op), String(msg.id))); this.sendMe(c); return;
       case 'equip': this.err(c, equip(acc, num(msg.slot), String(msg.id || ''))); this.sendMe(c); return;
+      case 'style': {
+        const id = String(msg.id);
+        if (!STYLE_IDS.includes(id)) return this.err(c, 'Unknown style');
+        acc.style = id; acc.rt.infoVer++; this.sendMe(c); return;
+      }
       case 'weapon': switchWeapon(w, acc, String(msg.id)); this.sendMe(c); return;
       case 'ab': if (p) this.err(c, useAbility(w, p, num(msg.slot) | 0, num(msg.x), num(msg.y))); return;
       case 'use':
@@ -523,7 +528,7 @@ export class Net {
   // ------------------------------------------------------------------ outgoing state
   playerInfo(a: Account): PlayerInfo {
     const title = this.w.crownId === a.id ? 'Crowned' : a.titles[a.titles.length - 1];
-    return { id: a.id, name: a.name, color: a.color, cls: a.cls, clan: a.clan, armor: ARMOR_INDEX[a.armor], level: a.level, bot: a.bot || undefined, title };
+    return { id: a.id, name: a.name, color: a.color, cls: a.cls, clan: a.clan, armor: ARMOR_INDEX[a.armor], level: a.level, bot: a.bot || undefined, title, style: a.style && a.style !== 'medieval' ? a.style : undefined };
   }
 
   flags(p: Player): number {

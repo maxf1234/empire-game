@@ -62,3 +62,12 @@ export const F_SHIELD = 1, F_CLOAK = 2, F_IRONSKIN = 4, F_HASTE = 8, F_SLOW = 16
 
 // Building flags
 export const BF_CONSTRUCTING = 1, BF_DISABLED = 2, BF_UNPOWERED = 4, BF_BLACKOUT = 8, BF_COLLAPSING = 16, BF_CUTOFF = 32, BF_STOCK = 64, BF_UNSTAFFED = 128;
+
+/** Cosmetic civilisation styles: how a realm's buildings, lord and soldiers look. Free to switch. */
+export const STYLES: { id: string; name: string; icon: string; desc: string }[] = [
+  { id: 'medieval', name: 'Medieval', icon: '🏰', desc: 'Stone castles, timber halls and knights in plate.' },
+  { id: 'egyptian', name: 'Egyptian', icon: '🏜️', desc: 'A pyramid Keep, sandstone temples and obelisks. Your lord walks as a winged god.' },
+  { id: 'modern', name: 'Modern', icon: '🏙️', desc: 'A glass tower HQ, concrete and steel, wind turbines. Soldiers in helmets and camo.' },
+  { id: 'eastern', name: 'Eastern', icon: '⛩️', desc: 'Pagoda castles, red lacquer and torii gates. Your lord as a samurai.' },
+];
+export const STYLE_IDS = STYLES.map(s => s.id);

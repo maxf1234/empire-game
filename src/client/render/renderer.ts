@@ -167,7 +167,7 @@ export class Renderer {
       if (bx + b.def.w * TILE < x0 - 60 || bx > x1 + 60 || by + b.def.h * TILE < y0 - 20 || by - SPRITE_TOP > y1) continue;
       if (!(b.flags & BF_CONSTRUCTING) || b.level > 1) {
         const info = st.infos.get(b.owner);
-        const spr = buildingSprite(b.type, b.def.w, b.def.h, b.level, info?.color || '#888888');
+        const spr = buildingSprite(b.type, b.def.w, b.def.h, b.level, info?.color || '#888888', info?.style);
         // the shadow pivots on a line a little behind the building's front edge
         const gy = by + b.def.h * TILE * 0.7;
         A.castSprite(spr, bx, gy, -SPRITE_PAD, -SPRITE_TOP - (gy - by));
@@ -205,13 +205,13 @@ export class Renderer {
       A.castFigure(s.x, s.y + 10, bigU ? 14 : 9, bigU ? 40 : 30);
       if (moved > 0.5) this.dust(s.x, s.y + 10, rain);
       drawables.push({ y: s.y, draw: () => {
-        const sw = rt - f.swingStart, mv = moved > 0.05;
+        const sw = rt - f.swingStart, mv = moved > 0.05, style = info?.style;
         if (f.utype === 4) drawCart(ctx, s.x, s.y, s.a, f.walk, col);
-        else if (f.utype === 5) drawSteward(ctx, s.x, s.y, s.a, f.walk, mv, sw, col, f.id % 5);
+        else if (f.utype === 5) drawSteward(ctx, s.x, s.y, s.a, f.walk, mv, sw, col, f.id % 5, style);
         else if (f.utype === 3) drawRam(ctx, s.x, s.y, s.a, sw, col);
-        else if (f.utype === 2) drawKnightRider(ctx, s.x, s.y, s.a, f.walk, mv, sw, col, f.id % 5);
-        else if (f.utype === 1) drawCharacter(ctx, s.x, s.y, s.a, { color: col, armor: 1, cls: 'ranger', weapon: 2, swing: sw, walk: f.walk, moving: mv, scale: 0.85, skin: f.id % 5, hood: shade(col, -0.35) });
-        else drawCharacter(ctx, s.x, s.y, s.a, { color: col, armor: 2, cls: 'footman', weapon: 0, spear: true, swing: sw, walk: f.walk, moving: mv, scale: 0.85, shieldCol: col, skin: f.id % 5 });
+        else if (f.utype === 2) drawKnightRider(ctx, s.x, s.y, s.a, f.walk, mv, sw, col, f.id % 5, style);
+        else if (f.utype === 1) drawCharacter(ctx, s.x, s.y, s.a, { color: col, armor: 1, cls: 'ranger', weapon: 2, swing: sw, walk: f.walk, moving: mv, scale: 0.85, skin: f.id % 5, hood: shade(col, -0.35), style });
+        else drawCharacter(ctx, s.x, s.y, s.a, { color: col, armor: 2, cls: 'footman', weapon: 0, spear: true, swing: sw, walk: f.walk, moving: mv, scale: 0.85, shieldCol: col, skin: f.id % 5, style });
         const big = f.utype === 2 || f.utype === 3;
         if (f.hp < 100) this.hpBar(ctx, s.x, s.y - (big ? 36 : 26), big ? 32 : 24, f.hp / 100, st.friendly(f.owner, st.myId) ? '#50d050' : '#e04040');
       } });
@@ -453,7 +453,7 @@ export class Renderer {
       ctx.lineWidth = 2;
       ctx.beginPath(); ctx.ellipse(x + W / 2, y + H - 6, W / 2 + 8, H / 4 + 6, 0, 0, Math.PI * 2); ctx.stroke();
     }
-    const spr = buildingSprite(b.type, b.def.w, b.def.h, b.level, col);
+    const spr = buildingSprite(b.type, b.def.w, b.def.h, b.level, col, info?.style);
     if (constructing && b.level === 1) {
       const k = Math.max(0.05, b.prog / 100);
       ctx.globalAlpha = 0.35 + 0.4 * k;
@@ -473,7 +473,7 @@ export class Renderer {
       ctx.globalAlpha = 1;
     }
     const active = !constructing && !(b.flags & (BF_DISABLED | BF_BLACKOUT)) && !((b.flags & BF_UNPOWERED) && b.def.power < 0);
-    buildingDynamic(ctx, b.type, x, y, W, H, b.level, col, this.time, active);
+    buildingDynamic(ctx, b.type, x, y, W, H, b.level, col, this.time, active, info?.style);
     if (b.flags & BF_DISABLED) {
       ctx.fillStyle = 'rgba(20,20,30,0.35)'; ctx.fillRect(x, y - 20, W, H + 20);
       if (Math.random() < 0.15) fx.spawn({ x: x + Math.random() * W, y: y + Math.random() * H - 20, vx: 0, vy: -20, life: 0.4, max: 0.4, size: 1.5, kind: 1, color: '#80c0ff' });
@@ -504,7 +504,7 @@ export class Renderer {
       fx.spawn({ x: x + Math.cos(a) * 26 + (Math.random() - 0.5) * 10, y: y + Math.sin(a) * 20 + (Math.random() - 0.5) * 10, vy: -25, life: 0.5, max: 0.5, size: 2.2, kind: 1, color: c });
     }
     drawCharacter(ctx, x, y, a, {
-      color: col, armor: info?.armor || 0, cls: info?.cls || 'knight', weapon, swing, walk, moving, alpha, skin: id % 5, forged,
+      color: col, armor: info?.armor || 0, cls: info?.cls || 'knight', weapon, swing, walk, moving, alpha, skin: id % 5, forged, style: info?.style, lord: true,
     });
     if (flags & F_IRONSKIN) {
       ctx.strokeStyle = 'rgba(200,210,230,0.8)'; ctx.lineWidth = 2.5;
@@ -683,7 +683,7 @@ export class Renderer {
     const W = g.def.w * TILE, H = g.def.h * TILE;
     const x = g.tx * TILE, y = g.ty * TILE;
     const info = this.st.infos.get(this.st.myId);
-    const spr = buildingSprite(g.def.id, g.def.w, g.def.h, 1, info?.color || '#ffffff');
+    const spr = buildingSprite(g.def.id, g.def.w, g.def.h, 1, info?.color || '#ffffff', info?.style);
     ctx.globalAlpha = 0.6;
     ctx.drawImage(spr, x - SPRITE_PAD, y - SPRITE_TOP);
     ctx.globalAlpha = 1;

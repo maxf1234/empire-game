@@ -127,6 +127,12 @@ The button then appears on the sign-in and sign-up screens. The server verifies 
   * Each steward has a **focus** (Balanced, Resources, Secure, Expand or Upgrade) that picks which buildings it prefers, an **ordered job list** (repair, build, upgrade, train soldiers) that you can reorder or trim, and a **reserve** (0–75% of storage) it never spends below.
   * Stewards walk to a building and must stand next to it to work. They flee to the Keep when hit and can be killed. A slain steward can be rehired for 200 gold with the same settings.
 * **Growing:** upgrade any building (right-click it, or hover it and press **U**). Clicking a building shows its reach on the map: a tower's firing range, a Keep or outpost's land, and where your soldiers heal fast. Hovering a tower shows a faint outline of its range. **Outposts** 🚩 can be planted anywhere on the map that isn't someone else's land, and claim new land around themselves. Each Keep level allows one more.
+* **Civilisation styles 🏛️:** a free, cosmetic choice of how a realm looks to everyone, from the 🏛️ button in the side menu. It changes only looks, never stats, and can be switched any time.
+  * **Medieval** (default): stone castles, timber halls and knights.
+  * **Egyptian:** a pyramid Keep, pylon temples with obelisks, obelisk towers, flat sandstone roofs with painted cornices. The lord appears as a winged god with a gold headdress and a glow; soldiers wear striped headcloths.
+  * **Modern:** a glass-tower HQ with a helipad, a hospital for a temple, wind turbines instead of windmills, concrete, glass and solar panels. The lord wears sunglasses and a suit; soldiers wear helmets and camo, stewards hard hats.
+  * **Eastern:** a tiered pagoda castle, a pagoda shrine with a torii gate, curved tiled roofs and red lacquer. The lord wears a samurai helmet; soldiers wear conical hats and small back banners.
+  * Bots each get one of the styles, so the realm shows a mix.
 
 ### Performance
 
